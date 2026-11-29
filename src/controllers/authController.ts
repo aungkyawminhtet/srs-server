@@ -36,7 +36,8 @@ export const register = async (req: Request, res: Response, next: NextFunction) 
     }
 
     const encodedPassword = encode(req.body.password);
-    const role = req.body.role || "student";
+    // All newly registered accounts default to student; Admin manages roles later
+    const role = "student";
 
     const newUser = await new User({
       name: String(req.body.name).trim(),
@@ -90,19 +91,11 @@ export const oauthLogin = async (req: Request, res: Response, next: NextFunction
     let user = await User.findOne({ email: normalizedEmail });
 
     if (!user) {
-      const fallbackRole =
-        req.body.role ||
-        (normalizedEmail.includes("admin") || normalizedEmail.endsWith("@srs-admin.com")
-          ? "admin"
-          : normalizedEmail.includes("instructor") || normalizedEmail.includes("teacher")
-          ? "instructor"
-          : "student");
-
       user = await new User({
         name: String(req.body.name || normalizedEmail.split("@")[0]).trim(),
         email: normalizedEmail,
         avatar: req.body.avatar || req.body.image || "",
-        role: fallbackRole,
+        role: "student",
         grade: "Grade 9 - 10 (High School)",
         password: encode(`oauth_${Date.now()}_${Math.random().toString(36).slice(2)}`),
       }).save();

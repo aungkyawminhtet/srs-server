@@ -1,14 +1,36 @@
 import { Request, Response, NextFunction } from "express";
-const { fMs, encode } = require("../utils/helper");
-import User from "../models/user";
+const { fMs, encode, deleteCache } = require("../utils/helper");
+import User, { generateNextStudentId } from "../models/user";
+
+const NON_TUTOR_ROLES = [
+  "student",
+  "admin",
+  "coordinator",
+  "finance_manager",
+  "content_manager",
+] as const;
 
 export const getStudents = async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const { search, grade } = req.query;
-    const query: any = { role: "student" };
+    const { search, grade, role, status, scope } = req.query;
+    const query: any = {};
+
+    if (scope === "users") {
+      if (role && role !== "all" && NON_TUTOR_ROLES.includes(String(role) as any)) {
+        query.role = String(role);
+      } else {
+        query.role = { $nin: ["tutor", "instructor"] };
+      }
+    } else {
+      query.role = "student";
+    }
 
     if (grade && grade !== "all") {
       query.grade = grade;
+    }
+
+    if (status && status !== "all") {
+      query.status = status;
     }
 
     if (search) {
@@ -25,7 +47,7 @@ export const getStudents = async (req: Request, res: Response, next: NextFunctio
       .populate("enrolledCourses", "title subject category price")
       .sort({ createdAt: -1 });
 
-    return fMs(res, "Students list retrieved", students);
+    return fMs(res, "Accounts list retrieved", students);
   } catch (err) {
     next(err);
   }
@@ -33,15 +55,18 @@ export const getStudents = async (req: Request, res: Response, next: NextFunctio
 
 export const getStudentById = async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const student = await User.findOne({ _id: req.params.id, role: "student" })
+    const student = await User.findOne({
+      _id: req.params.id,
+      role: { $nin: ["tutor", "instructor"] },
+    })
       .select("-password -__v")
       .populate("enrolledCourses", "title subject category price lessonsCount");
 
     if (!student) {
-      return next(new Error("Student not found"));
+      return next(new Error("Account not found"));
     }
 
-    return fMs(res, "Student profile retrieved", student);
+    return fMs(res, "Account profile retrieved", student);
   } catch (err) {
     next(err);
   }
@@ -64,6 +89,7 @@ export const createStudent = async (req: Request, res: Response, next: NextFunct
     const defaultPassword = password || "student2026!";
     const hashedPassword = encode(defaultPassword);
 
+    // Default registered account role is always student; Admin manages roles later
     const newStudent = await new User({
       name: String(name).trim(),
       email: normalizedEmail,
@@ -71,6 +97,7 @@ export const createStudent = async (req: Request, res: Response, next: NextFunct
       grade: grade || "Grade 8",
       password: hashedPassword,
       role: "student",
+      status: "active",
       avatar: avatar || "",
       enrolledCourses: enrolledCourses || [],
     }).save();
@@ -80,7 +107,7 @@ export const createStudent = async (req: Request, res: Response, next: NextFunct
 
     return fMs(
       res,
-      `Student account created for ${newStudent.name} with ID: ${newStudent.studentId}`,
+      `Account created for ${newStudent.name} (${newStudent.studentId})`,
       result,
       201
     );
@@ -89,47 +116,135 @@ export const createStudent = async (req: Request, res: Response, next: NextFunct
   }
 };
 
-export const updateStudent = async (req: Request, res: Response, next: NextFunction) => {
+export const updateStudent = async (req: any, res: Response, next: NextFunction) => {
   try {
-    const { name, email, phone, grade, avatar, enrolledCourses, password } = req.body;
-    const updateData: any = {};
+    const target = await User.findOne({
+      _id: req.params.id,
+      role: { $nin: ["tutor", "instructor"] },
+    });
+    if (!target) {
+      return next(new Error("Account not found"));
+    }
 
-    if (name) updateData.name = name;
-    if (email) updateData.email = email;
-    if (phone !== undefined) updateData.phone = phone;
-    if (grade) updateData.grade = grade;
-    if (avatar !== undefined) updateData.avatar = avatar;
-    if (enrolledCourses) updateData.enrolledCourses = enrolledCourses;
-    if (password) updateData.password = encode(password);
+    const { name, email, phone, grade, avatar, enrolledCourses, password, role, status } =
+      req.body;
 
-    const updated = await User.findOneAndUpdate(
-      { _id: req.params.id, role: "student" },
-      updateData,
-      { new: true }
-    )
+    const callerRole = String(req.user?.role || "").toLowerCase();
+    const callerIsAdmin = callerRole === "admin" || callerRole === "owner";
+
+    if (!callerIsAdmin && target.role !== "student") {
+      return next(new Error("Only Administrators can modify staff or admin accounts."));
+    }
+
+    let nextRole = target.role;
+    if (role !== undefined && role !== target.role) {
+      if (!callerIsAdmin) {
+        return next(new Error("Only Administrators can change account roles."));
+      }
+      if (!NON_TUTOR_ROLES.includes(role)) {
+        return next(new Error("Invalid account role selected."));
+      }
+      nextRole = role;
+    }
+
+    const nextStatus =
+      status === "suspended"
+        ? "suspended"
+        : status === "active"
+        ? "active"
+        : target.status || "active";
+
+    // Safeguard: never demote or suspend the last active Administrator
+    if (target.role === "admin" && (nextRole !== "admin" || nextStatus === "suspended")) {
+      const otherAdmins = await User.countDocuments({
+        role: "admin",
+        status: { $ne: "suspended" },
+        _id: { $ne: target._id },
+      });
+      if (otherAdmins === 0) {
+        return next(
+          new Error("Cannot demote or suspend the last active Administrator account.")
+        );
+      }
+    }
+
+    if (email && String(email).toLowerCase().trim() !== target.email) {
+      const normalizedEmail = String(email).toLowerCase().trim();
+      const duplicate = await User.findOne({
+        email: normalizedEmail,
+        _id: { $ne: target._id },
+      });
+      if (duplicate) {
+        return next(new Error("Another account already uses this email address"));
+      }
+      target.email = normalizedEmail;
+    }
+
+    if (name !== undefined && String(name).trim()) target.name = String(name).trim();
+    if (phone !== undefined) target.phone = String(phone).trim();
+    if (grade !== undefined && String(grade).trim()) target.grade = String(grade).trim();
+    if (avatar !== undefined) target.avatar = String(avatar);
+    if (Array.isArray(enrolledCourses)) target.enrolledCourses = enrolledCourses as any;
+    if (password && String(password).length >= 6) target.password = encode(String(password));
+
+    target.role = nextRole as any;
+    target.status = nextStatus as any;
+
+    if (target.role === "student" && !target.studentId) {
+      target.studentId = await generateNextStudentId();
+    }
+
+    await target.save();
+    await deleteCache(target._id.toString());
+
+    const updated = await User.findById(target._id)
       .select("-password -__v")
       .populate("enrolledCourses", "title subject category");
 
-    if (!updated) {
-      return next(new Error("Student not found"));
-    }
-
-    return fMs(res, "Student profile updated successfully", updated);
+    return fMs(res, "Account updated successfully", updated);
   } catch (err) {
     next(err);
   }
 };
 
-export const deleteStudent = async (req: Request, res: Response, next: NextFunction) => {
+export const deleteStudent = async (req: any, res: Response, next: NextFunction) => {
   try {
-    const deleted = await User.findOneAndDelete({ _id: req.params.id, role: "student" });
-    if (!deleted) {
-      return next(new Error("Student not found"));
+    const target = await User.findOne({
+      _id: req.params.id,
+      role: { $nin: ["tutor", "instructor"] },
+    });
+    if (!target) {
+      return next(new Error("Account not found"));
     }
 
-    return fMs(res, `Student ${deleted.name} (${deleted.studentId}) deleted successfully`, {
-      _id: deleted._id,
-      studentId: deleted.studentId,
+    const callerRole = String(req.user?.role || "").toLowerCase();
+    const callerIsAdmin = callerRole === "admin" || callerRole === "owner";
+
+    if (!callerIsAdmin && target.role !== "student") {
+      return next(new Error("Only Administrators can delete staff or admin accounts."));
+    }
+
+    if (req.user?._id && String(req.user._id) === String(target._id)) {
+      return next(new Error("You cannot delete your own active account."));
+    }
+
+    if (target.role === "admin") {
+      const otherAdmins = await User.countDocuments({
+        role: "admin",
+        status: { $ne: "suspended" },
+        _id: { $ne: target._id },
+      });
+      if (otherAdmins === 0) {
+        return next(new Error("Cannot delete the last active Administrator account."));
+      }
+    }
+
+    await User.findByIdAndDelete(target._id);
+    await deleteCache(target._id.toString());
+
+    return fMs(res, `Account ${target.name} deleted successfully`, {
+      _id: target._id,
+      studentId: target.studentId || "",
     });
   } catch (err) {
     next(err);
@@ -138,24 +253,26 @@ export const deleteStudent = async (req: Request, res: Response, next: NextFunct
 
 export const exportStudents = async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const students = await User.find({ role: "student" })
-      .select("studentId name email phone grade avatar enrolledCourses createdAt")
+    const students = await User.find({ role: { $nin: ["tutor", "instructor"] } })
+      .select("studentId name email phone role status grade avatar enrolledCourses createdAt")
       .populate("enrolledCourses", "title")
       .sort({ createdAt: -1 });
 
     const exportData = students.map((s, idx) => ({
       index: idx + 1,
-      studentId: s.studentId || `STU-2026-${String(idx + 1).padStart(4, "0")}`,
+      studentId: s.studentId || "-",
       name: s.name,
       email: s.email,
+      role: s.role,
+      status: s.status || "active",
       phone: s.phone || "-",
-      grade: s.grade || "Grade 8",
+      grade: s.grade || "-",
       avatar: s.avatar || "",
       enrolledCount: s.enrolledCourses?.length || 0,
       registeredDate: new Date(s.createdAt).toLocaleDateString(),
     }));
 
-    return fMs(res, "Student registry export data ready", exportData);
+    return fMs(res, "User registry export data ready", exportData);
   } catch (err) {
     next(err);
   }
