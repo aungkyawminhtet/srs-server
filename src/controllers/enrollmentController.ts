@@ -1,4 +1,5 @@
 import { Request, Response, NextFunction } from "express";
+import mongoose from "mongoose";
 const { fMs } = require("../utils/helper");
 import Enrollment from "../models/enrollment";
 import Program from "../models/program";
@@ -9,7 +10,7 @@ export const getEnrollments = async (req: any, res: Response, next: NextFunction
     const { studentId, status } = req.query;
     const query: any = {};
 
-    if (studentId) {
+    if (studentId && mongoose.Types.ObjectId.isValid(String(studentId))) {
       query.studentId = studentId;
     }
     if (status && status !== "all") {
@@ -23,79 +24,117 @@ export const getEnrollments = async (req: any, res: Response, next: NextFunction
   }
 };
 
+export const getMyEnrollments = async (req: any, res: Response, next: NextFunction) => {
+  try {
+    const userId = req.user?._id;
+    const userEmail = req.user?.email;
+
+    const orFilters: any[] = [];
+    if (userId && mongoose.Types.ObjectId.isValid(String(userId))) {
+      orFilters.push({ studentId: userId });
+    }
+    if (userEmail) {
+      orFilters.push({ studentEmail: String(userEmail).toLowerCase().trim() });
+    }
+
+    if (orFilters.length === 0) {
+      return fMs(res, "Student enrollments retrieved", []);
+    }
+
+    const enrollments = await Enrollment.find({ $or: orFilters }).sort({ createdAt: -1 });
+    return fMs(res, "Student enrollments retrieved", enrollments);
+  } catch (err) {
+    next(err);
+  }
+};
+
+export const getEnrollmentById = async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const item = await Enrollment.findById(req.params.id);
+    if (!item) {
+      return next(new Error("Enrollment not found"));
+    }
+    return fMs(res, "Enrollment details retrieved", item);
+  } catch (err) {
+    next(err);
+  }
+};
+
 export const createEnrollment = async (req: any, res: Response, next: NextFunction) => {
   try {
     const {
-      studentId,
-      studentName,
-      studentEmail,
+      studentId: bodyStudentId,
+      studentName: bodyStudentName,
+      studentEmail: bodyStudentEmail,
       programId,
       programTitle,
       amount,
+      amountPaid,
       paymentMethod,
       paymentName,
       paymentDate,
       receiptImage,
+      paymentSlipUrl,
     } = req.body;
 
-    // Default advisor
-    let advisorName = "Lin Chen";
-    let programDoc = null;
-    if (programId) {
-      programDoc = await Program.findById(programId);
-      if (programDoc?.tutorName) {
-        advisorName = programDoc.tutorName;
-      }
+    const resolvedStudentId =
+      bodyStudentId && mongoose.Types.ObjectId.isValid(String(bodyStudentId))
+        ? bodyStudentId
+        : req.user?._id && mongoose.Types.ObjectId.isValid(String(req.user._id))
+        ? req.user._id
+        : null;
+
+    if (!resolvedStudentId) {
+      return next(new Error("Please sign in with a valid student account before enrolling."));
     }
 
-    const initialTodos = [
-      {
-        id: "todo-init-1",
-        title: "Initial diagnostic & curriculum calibration",
-        done: false,
-        dueDate: "Within 3 days",
-      },
-      {
-        id: "todo-init-2",
-        title: "Live 1-on-1 orientation session with advisor",
-        done: false,
-        dueDate: "Week 1",
-      },
-      {
-        id: "todo-init-3",
-        title: "Module 1 practice exercise submission",
-        done: false,
-        dueDate: "Week 2",
-      },
-    ];
+    let programDoc = null;
+    if (programId && mongoose.Types.ObjectId.isValid(String(programId))) {
+      programDoc = await Program.findById(programId);
+    } else if (programTitle) {
+      programDoc = await Program.findOne({ title: programTitle });
+    }
+
+    if (!programDoc) {
+      return next(new Error("Selected program could not be found in the database."));
+    }
+
+    const resolvedReceipt = receiptImage || paymentSlipUrl;
+    if (!resolvedReceipt) {
+      return next(new Error("Payment receipt image is required."));
+    }
+
+    const resolvedName = bodyStudentName || req.user?.name || paymentName || "Student";
+    const resolvedEmail = (bodyStudentEmail || req.user?.email || "student@example.com")
+      .toLowerCase()
+      .trim();
+    const resolvedAmount = Number(amountPaid ?? amount ?? programDoc.tuitionFee ?? programDoc.price ?? 0);
 
     const enrollment = new Enrollment({
-      studentId,
-      studentName: studentName || "Student",
-      studentEmail: studentEmail || "student@example.com",
-      programId,
-      programTitle: programTitle || (programDoc ? programDoc.title : "Academic Program"),
-      advisorName,
-      amount: Number(amount) || 120000,
+      studentId: resolvedStudentId,
+      studentName: resolvedName,
+      studentEmail: resolvedEmail,
+      programId: programDoc._id,
+      programTitle: programDoc.title,
+      advisorName: programDoc.tutorName || "Assigned Advisor",
+      advisorAvatar: programDoc.tutorAvatar || "",
+      amount: resolvedAmount,
       paymentMethod: paymentMethod || "KBZPay",
-      paymentName: paymentName || studentName || "Student",
+      paymentName: paymentName || resolvedName,
       paymentDate: paymentDate || new Date(),
-      receiptImage,
+      receiptImage: resolvedReceipt,
       status: "pending",
-      progress: 62, // default active progress for demo
-      completedLessons: 5,
-      totalLessons: 8,
-      todos: initialTodos,
+      progress: 0,
+      completedLessons: 0,
+      totalLessons: programDoc.lessonsCount || programDoc.syllabus?.length || 8,
+      todos: [],
     });
 
     const saved = await enrollment.save();
 
-    // Link enrolled program to user
-    if (studentId) {
-      await User.findByIdAndUpdate(studentId, {
-        $addToSet: { enrolledCourses: programId },
-      });
-    }
+    await User.findByIdAndUpdate(resolvedStudentId, {
+      $addToSet: { enrolledCourses: programDoc._id },
+    });
 
     return fMs(res, "Enrollment submitted successfully. Awaiting admin review.", saved, 201);
   } catch (err) {
@@ -121,6 +160,18 @@ export const updateEnrollmentStatus = async (req: Request, res: Response, next: 
     }
 
     return fMs(res, `Enrollment has been ${status}`, updated);
+  } catch (err) {
+    next(err);
+  }
+};
+
+export const deleteEnrollment = async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const deleted = await Enrollment.findByIdAndDelete(req.params.id);
+    if (!deleted) {
+      return next(new Error("Enrollment not found"));
+    }
+    return fMs(res, "Enrollment deleted", { id: req.params.id });
   } catch (err) {
     next(err);
   }

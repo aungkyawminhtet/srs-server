@@ -19,6 +19,10 @@ const {
   createInstructor,
   updateInstructor,
   deleteInstructor,
+  getStaffAccounts,
+  createStaffAccount,
+  updateStaffAccount,
+  deleteStaffAccount,
   addRole,
   removeRole,
   addPermit,
@@ -29,11 +33,17 @@ const {
 router.post("/register", validateBody(userSchema.bodySchema), register);
 router.post("/login", validateBody(loginSchema.bodySchema), login);
 
-// Instructor-specific management (Admin only)
-router.get("/instructors/list", [validateToken, hasAnyRole(["admin", "owner"])], getInstructors);
-router.post("/instructors", [validateToken, hasAnyRole(["admin", "owner"])], createInstructor);
-router.put("/instructors/:id", [validateToken, hasAnyRole(["admin", "owner"])], updateInstructor);
-router.delete("/instructors/:id", [validateToken, hasAnyRole(["admin", "owner"])], deleteInstructor);
+// Staff & Sub-Admin Account Role Management (Administrator only)
+router.get("/staff", [validateToken, hasAnyRole(["admin", "owner"])], getStaffAccounts);
+router.post("/staff", [validateToken, hasAnyRole(["admin", "owner"])], createStaffAccount);
+router.put("/staff/:id", [validateToken, hasAnyRole(["admin", "owner"])], updateStaffAccount);
+router.delete("/staff/:id", [validateToken, hasAnyRole(["admin", "owner"])], deleteStaffAccount);
+
+// Instructor-specific management (Admin & Academic Coordinator)
+router.get("/instructors/list", [validateToken, hasAnyRole(["admin", "owner", "coordinator"])], getInstructors);
+router.post("/instructors", [validateToken, hasAnyRole(["admin", "owner", "coordinator"])], createInstructor);
+router.put("/instructors/:id", [validateToken, hasAnyRole(["admin", "owner", "coordinator"])], updateInstructor);
+router.delete("/instructors/:id", [validateToken, hasAnyRole(["admin", "owner", "coordinator"])], deleteInstructor);
 
 // CRUD: User Routes (Admin only for list & delete; authenticated user or admin for detail & update)
 router.get("/", [validateToken, hasAnyRole(["admin", "owner"])], getAllUsers);

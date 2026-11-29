@@ -1,9 +1,12 @@
 import { Request, Response, NextFunction } from "express";
-const { fMs, encode } = require("../utils/helper");
-const UserDB = require("../models/user");
+const { fMs, encode, deleteCache } = require("../utils/helper");
+import User from "../models/user";
 const RoleDB = require("../models/role");
 const PermitDB = require("../models/permit");
 const { register, login } = require("./authController");
+
+const UserDB = User;
+const STAFF_ROLES = ["admin", "coordinator", "finance_manager", "content_manager"];
 
 // CRUD: Get all users
 const getAllUsers = async (req: Request, res: Response, next: NextFunction) => {
@@ -278,6 +281,153 @@ const removePermit = async (req: Request, res: Response, next: NextFunction) => 
   }
 };
 
+// --- STAFF & ACCOUNT ROLE MANAGEMENT (ADMIN ONLY) ---
+const getStaffAccounts = async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const staff = await UserDB.find({ role: { $in: STAFF_ROLES } })
+      .select("-password -__v")
+      .sort({ createdAt: -1 });
+
+    return fMs(res, "Staff accounts retrieved successfully", staff);
+  } catch (err) {
+    next(err);
+  }
+};
+
+const createStaffAccount = async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const { name, email, password, phone, role, status, avatar } = req.body;
+    const normalizedEmail = String(email || "").toLowerCase().trim();
+
+    if (!name || !normalizedEmail) {
+      return next(new Error("Name and email address are required"));
+    }
+
+    const assignedRole = STAFF_ROLES.includes(role) ? role : "coordinator";
+
+    const existing = await UserDB.findOne({ email: normalizedEmail });
+    if (existing) {
+      return next(new Error("An account with this email address already exists"));
+    }
+
+    const hashedPassword = encode(password && String(password).length >= 6 ? password : "staff2026!");
+
+    const created = await new UserDB({
+      name: String(name).trim(),
+      email: normalizedEmail,
+      phone: phone ? String(phone).trim() : "",
+      password: hashedPassword,
+      role: assignedRole,
+      status: status === "suspended" ? "suspended" : "active",
+      avatar: avatar || "",
+    }).save();
+
+    const result = created.toObject();
+    delete (result as any).password;
+
+    return fMs(res, `Staff account created for ${created.name}`, result, 201);
+  } catch (err) {
+    next(err);
+  }
+};
+
+const updateStaffAccount = async (req: any, res: Response, next: NextFunction) => {
+  try {
+    const target = await UserDB.findById(req.params.id);
+    if (!target || !STAFF_ROLES.includes(target.role)) {
+      return next(new Error("Staff account not found"));
+    }
+
+    const { name, email, phone, role, status, password, avatar } = req.body;
+
+    const nextRole = role && STAFF_ROLES.includes(role) ? role : target.role;
+    const nextStatus = status === "suspended" ? "suspended" : status === "active" ? "active" : target.status || "active";
+
+    // Safeguard: never demote or suspend the final active Administrator
+    if (target.role === "admin" && (nextRole !== "admin" || nextStatus === "suspended")) {
+      const otherAdmins = await UserDB.countDocuments({
+        role: "admin",
+        status: { $ne: "suspended" },
+        _id: { $ne: target._id },
+      });
+      if (otherAdmins === 0) {
+        return next(
+          new Error("Cannot demote or suspend the last active Administrator account.")
+        );
+      }
+    }
+
+    if (email && String(email).toLowerCase().trim() !== target.email) {
+      const normalizedEmail = String(email).toLowerCase().trim();
+      const duplicate = await UserDB.findOne({
+        email: normalizedEmail,
+        _id: { $ne: target._id },
+      });
+      if (duplicate) {
+        return next(new Error("Another account already uses this email address"));
+      }
+      target.email = normalizedEmail;
+    }
+
+    if (name !== undefined && String(name).trim()) {
+      target.name = String(name).trim();
+    }
+    if (phone !== undefined) {
+      target.phone = String(phone).trim();
+    }
+    if (avatar !== undefined) {
+      target.avatar = String(avatar);
+    }
+    target.role = nextRole as any;
+    target.status = nextStatus as any;
+
+    if (password && String(password).length >= 6) {
+      target.password = encode(String(password));
+    }
+
+    await target.save();
+    await deleteCache(target._id.toString());
+
+    const updated = target.toObject();
+    delete (updated as any).password;
+
+    return fMs(res, `Updated role & details for ${target.name}`, updated);
+  } catch (err) {
+    next(err);
+  }
+};
+
+const deleteStaffAccount = async (req: any, res: Response, next: NextFunction) => {
+  try {
+    const target = await UserDB.findById(req.params.id);
+    if (!target || !STAFF_ROLES.includes(target.role)) {
+      return next(new Error("Staff account not found"));
+    }
+
+    if (req.user?._id && String(req.user._id) === String(target._id)) {
+      return next(new Error("You cannot delete your own active Administrator account."));
+    }
+
+    if (target.role === "admin") {
+      const otherAdmins = await UserDB.countDocuments({
+        role: "admin",
+        status: { $ne: "suspended" },
+        _id: { $ne: target._id },
+      });
+      if (otherAdmins === 0) {
+        return next(new Error("Cannot delete the last active Administrator account."));
+      }
+    }
+
+    await UserDB.findByIdAndDelete(target._id);
+    await deleteCache(target._id.toString());
+
+    return fMs(res, `Staff account ${target.name} removed`, { _id: target._id });
+  } catch (err) {
+    next(err);
+  }
+};
+
 module.exports = {
   register,
   login,
@@ -290,6 +440,10 @@ module.exports = {
   createInstructor,
   updateInstructor,
   deleteInstructor,
+  getStaffAccounts,
+  createStaffAccount,
+  updateStaffAccount,
+  deleteStaffAccount,
   addRole,
   removeRole,
   addPermit,
@@ -308,6 +462,10 @@ export {
   createInstructor,
   updateInstructor,
   deleteInstructor,
+  getStaffAccounts,
+  createStaffAccount,
+  updateStaffAccount,
+  deleteStaffAccount,
   addRole,
   removeRole,
   addPermit,

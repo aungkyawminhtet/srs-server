@@ -4,19 +4,38 @@ export interface IProgram extends Document {
   title: string;
   slug: string;
   subject: string;
+  curriculum?: string;
   category: string;
+  gradeLevel?: string;
+  level: string;
+  format?: string;
   description: string;
+  headline?: string;
+  overview?: string;
+  thumbnail?: string;
+  iconName?: string;
   tutorName: string;
   tutorRole: string;
   tutorAvatar?: string;
   tutorId?: mongoose.Types.ObjectId;
   lessonsCount: number;
   price: number;
+  tuitionFee?: number;
   priceCurrency: string;
-  level: string;
+  currency?: string;
+  priceText?: string;
+  duration?: string;
+  scheduleOptions?: string;
   features: string[];
-  syllabus?: Array<{ title: string; desc: string }>;
+  syllabus?: Array<{
+    moduleNumber?: number;
+    title: string;
+    desc?: string;
+    description?: string;
+    hours?: number;
+  }>;
   progress?: number;
+  status: "active" | "draft" | "archived";
   isActive: boolean;
   createdAt: Date;
   updatedAt: Date;
@@ -26,25 +45,45 @@ const programSchema = new Schema<IProgram>(
   {
     title: { type: String, required: true },
     slug: { type: String, required: true, unique: true },
-    subject: { type: String, required: true },
+    subject: { type: String, default: "General" },
+    curriculum: { type: String, default: "General" },
     category: { type: String, default: "Academic" },
-    description: { type: String, required: true },
-    tutorName: { type: String, required: true },
+    gradeLevel: { type: String, default: "All Levels" },
+    level: { type: String, default: "All Levels" },
+    format: { type: String, default: "One-to-one" },
+    description: { type: String, default: "" },
+    headline: { type: String, default: "" },
+    overview: { type: String, default: "" },
+    thumbnail: { type: String, default: "" },
+    iconName: { type: String, default: "BookOpen" },
+    tutorName: { type: String, default: "Academic Faculty" },
     tutorRole: { type: String, default: "Lead Academic Advisor" },
     tutorAvatar: { type: String, default: "" },
     tutorId: { type: Schema.Types.ObjectId, ref: "Tutor" },
     lessonsCount: { type: Number, default: 8 },
-    price: { type: Number, default: 120000 },
-    priceCurrency: { type: String, default: "MMK" },
-    level: { type: String, default: "All Levels" },
+    price: { type: Number, default: 240 },
+    tuitionFee: { type: Number, default: 240 },
+    priceCurrency: { type: String, default: "USD" },
+    currency: { type: String, default: "USD" },
+    priceText: { type: String, default: "$240/month" },
+    duration: { type: String, default: "60 min" },
+    scheduleOptions: { type: String, default: "Flexible weekday & weekend slots" },
     features: [{ type: String }],
     syllabus: [
       {
+        moduleNumber: { type: Number },
         title: { type: String },
         desc: { type: String },
+        description: { type: String },
+        hours: { type: Number },
       },
     ],
     progress: { type: Number, default: 0 },
+    status: {
+      type: String,
+      enum: ["active", "draft", "archived"],
+      default: "active",
+    },
     isActive: { type: Boolean, default: true },
   },
   { timestamps: true }

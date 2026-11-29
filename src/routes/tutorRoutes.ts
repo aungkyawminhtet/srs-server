@@ -13,9 +13,9 @@ const { validateToken, hasAnyRole } = require("../utils/validator");
 router.get("/", getTutors);
 router.get("/:id", getTutorById);
 
-// Admin-only endpoints
-router.post("/", [validateToken, hasAnyRole(["admin", "owner"])], createTutor);
-router.put("/:id", [validateToken, hasAnyRole(["admin", "owner"])], updateTutor);
-router.delete("/:id", [validateToken, hasAnyRole(["admin", "owner"])], deleteTutor);
+// Admin & Academic Coordinator endpoints
+router.post("/", [validateToken, hasAnyRole(["admin", "owner", "coordinator"])], createTutor);
+router.put("/:id", [validateToken, hasAnyRole(["admin", "owner", "coordinator"])], updateTutor);
+router.delete("/:id", [validateToken, hasAnyRole(["admin", "owner", "coordinator"])], deleteTutor);
 
 export default router;

@@ -7,13 +7,30 @@ const {
   verifyRefreshToken,
   setCache,
   deleteCache,
-  getCache,
 } = require("../utils/helper");
-import User from "../models/user";
+import User, { generateNextStudentId } from "../models/user";
+
+const ADMIN_WORKSPACE_ROLES = [
+  "admin",
+  "coordinator",
+  "finance_manager",
+  "content_manager",
+];
+
+function resolveRedirectUrl(role?: string): string {
+  if (role && ADMIN_WORKSPACE_ROLES.includes(role)) return "/admin";
+  if (role === "instructor" || role === "tutor") return "/instructor";
+  return "/dashboard";
+}
 
 export const register = async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const existingUser = await User.findOne({ email: req.body.email });
+    const normalizedEmail = String(req.body.email || "").toLowerCase().trim();
+    if (!normalizedEmail || !req.body.name || !req.body.password) {
+      return next(new Error("Name, email, and password are required"));
+    }
+
+    const existingUser = await User.findOne({ email: normalizedEmail });
     if (existingUser) {
       return next(new Error("User with this email already exists"));
     }
@@ -21,40 +38,35 @@ export const register = async (req: Request, res: Response, next: NextFunction) 
     const encodedPassword = encode(req.body.password);
     const role = req.body.role || "student";
 
-    const userData = {
-      ...req.body,
+    const newUser = await new User({
+      name: String(req.body.name).trim(),
+      email: normalizedEmail,
+      phone: req.body.phone ? String(req.body.phone).trim() : "",
+      grade: req.body.grade || "Grade 9 - 10 (High School)",
+      avatar: req.body.avatar || "",
       role,
       password: encodedPassword,
-    };
-
-    const newUser = await new User(userData).save();
+    }).save();
 
     const userObj = newUser.toObject();
-    delete userObj.password;
+    delete (userObj as any).password;
 
     const tokens = generateTokens(userObj);
 
-    // Save session in cache if enabled
     await setCache(newUser._id.toString(), {
       ...userObj,
       token: tokens.accessToken,
     });
     await setCache(`refreshToken:${newUser._id.toString()}`, tokens.refreshToken);
 
-    // Set HTTP-Only Cookie for Refresh Token
     res.cookie("refreshToken", tokens.refreshToken, {
       httpOnly: true,
       secure: process.env.NODE_ENV === "production",
-      maxAge: 7 * 24 * 60 * 60 * 1000, // 7 days
+      maxAge: 7 * 24 * 60 * 60 * 1000,
       sameSite: "strict",
     });
 
-    const redirectUrl =
-      userObj.role === "admin"
-        ? "/admin"
-        : userObj.role === "instructor" || userObj.role === "tutor"
-        ? "/instructor"
-        : "/dashboard";
+    const redirectUrl = resolveRedirectUrl(userObj.role);
 
     const result = {
       ...userObj,
@@ -68,12 +80,82 @@ export const register = async (req: Request, res: Response, next: NextFunction) 
   }
 };
 
+export const oauthLogin = async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const normalizedEmail = String(req.body.email || "").toLowerCase().trim();
+    if (!normalizedEmail) {
+      return next(new Error("Email is required for OAuth sign-in"));
+    }
+
+    let user = await User.findOne({ email: normalizedEmail });
+
+    if (!user) {
+      const fallbackRole =
+        req.body.role ||
+        (normalizedEmail.includes("admin") || normalizedEmail.endsWith("@srs-admin.com")
+          ? "admin"
+          : normalizedEmail.includes("instructor") || normalizedEmail.includes("teacher")
+          ? "instructor"
+          : "student");
+
+      user = await new User({
+        name: String(req.body.name || normalizedEmail.split("@")[0]).trim(),
+        email: normalizedEmail,
+        avatar: req.body.avatar || req.body.image || "",
+        role: fallbackRole,
+        grade: "Grade 9 - 10 (High School)",
+        password: encode(`oauth_${Date.now()}_${Math.random().toString(36).slice(2)}`),
+      }).save();
+    } else {
+      let needsSave = false;
+      if ((req.body.avatar || req.body.image) && !user.avatar) {
+        user.avatar = req.body.avatar || req.body.image;
+        needsSave = true;
+      }
+      if (user.role === "student" && !user.studentId) {
+        user.studentId = await generateNextStudentId();
+        needsSave = true;
+      }
+      if (needsSave) {
+        await user.save();
+      }
+    }
+
+    const userObj = user.toObject();
+    delete (userObj as any).password;
+
+    const tokens = generateTokens(userObj);
+
+    const redirectUrl = resolveRedirectUrl(userObj.role);
+
+    const result = {
+      ...userObj,
+      token: tokens.accessToken,
+      redirectUrl,
+    };
+
+    await setCache(user._id.toString(), result);
+    await setCache(`refreshToken:${user._id.toString()}`, tokens.refreshToken);
+
+    return fMs(res, "OAuth user synced", result);
+  } catch (err) {
+    next(err);
+  }
+};
+
 export const login = async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const user = await User.findOne({ email: req.body.email }).select("-__v");
+    const normalizedEmail = String(req.body.email || "").toLowerCase().trim();
+    const user = await User.findOne({ email: normalizedEmail }).select("-__v");
 
     if (!user) {
       return next(new Error("Invalid email or password"));
+    }
+
+    if (user.status === "suspended") {
+      return next(
+        new Error("Your account is suspended. Please contact an Administrator.")
+      );
     }
 
     const isPasswordValid = decode(req.body.password, user.password);
@@ -81,18 +163,17 @@ export const login = async (req: Request, res: Response, next: NextFunction) => 
       return next(new Error("Invalid email or password"));
     }
 
+    if (user.role === "student" && !user.studentId) {
+      user.studentId = await generateNextStudentId();
+      await user.save();
+    }
+
     const userObj = user.toObject();
-    delete userObj.password;
+    delete (userObj as any).password;
 
     const tokens = generateTokens(userObj);
 
-    // Auto-direct URL according to user role
-    const redirectUrl =
-      userObj.role === "admin"
-        ? "/admin"
-        : userObj.role === "instructor" || userObj.role === "tutor"
-        ? "/instructor"
-        : "/dashboard";
+    const redirectUrl = resolveRedirectUrl(userObj.role);
 
     const result = {
       ...userObj,
@@ -137,7 +218,68 @@ export const getProfile = async (req: any, res: Response, next: NextFunction) =>
     if (!user) {
       return next(new Error("User not found"));
     }
+
+    if (user.role === "student" && !user.studentId) {
+      user.studentId = await generateNextStudentId();
+      await user.save();
+    }
+
     return fMs(res, "User profile retrieved", user);
+  } catch (err) {
+    next(err);
+  }
+};
+
+export const updateProfile = async (req: any, res: Response, next: NextFunction) => {
+  try {
+    const userId = req.user?._id;
+    const user = await User.findById(userId);
+    if (!user) {
+      return next(new Error("User not found"));
+    }
+
+    const { name, email, phone, grade, avatar, password } = req.body;
+
+    if (email && String(email).toLowerCase().trim() !== user.email) {
+      const normalizedEmail = String(email).toLowerCase().trim();
+      const duplicate = await User.findOne({
+        email: normalizedEmail,
+        _id: { $ne: user._id },
+      });
+      if (duplicate) {
+        return next(new Error("Another account already uses this email address"));
+      }
+      user.email = normalizedEmail;
+    }
+
+    if (name !== undefined && String(name).trim()) {
+      user.name = String(name).trim();
+    }
+    if (phone !== undefined) {
+      user.phone = String(phone).trim();
+    }
+    if (grade !== undefined && String(grade).trim()) {
+      user.grade = String(grade).trim();
+    }
+    if (avatar !== undefined) {
+      user.avatar = String(avatar);
+    }
+    if (password && String(password).length >= 6) {
+      user.password = encode(String(password));
+    }
+
+    if (user.role === "student" && !user.studentId) {
+      user.studentId = await generateNextStudentId();
+    }
+
+    await user.save();
+
+    const userObj = user.toObject();
+    delete (userObj as any).password;
+
+    await setCache(user._id.toString(), userObj);
+
+    return fMs(res, "Profile updated successfully", userObj);
   } catch (err) {
     next(err);
   }
@@ -158,7 +300,7 @@ export const refreshToken = async (req: Request, res: Response, next: NextFuncti
       return next(new Error("User not found"));
     }
     const userObj = user.toObject();
-    delete userObj.password;
+    delete (userObj as any).password;
     const tokens = generateTokens(userObj);
 
     await setCache(user._id.toString(), {
@@ -182,8 +324,10 @@ export const refreshToken = async (req: Request, res: Response, next: NextFuncti
 
 module.exports = {
   register,
+  oauthLogin,
   login,
   logout,
   getProfile,
+  updateProfile,
   refreshToken,
 };

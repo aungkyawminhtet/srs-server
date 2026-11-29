@@ -10,14 +10,14 @@ import {
 } from "../controllers/studentController";
 const { validateToken, hasAnyRole } = require("../utils/validator");
 
-// Read endpoints (Admin & Instructors can inspect enrolled students)
-router.get("/", [validateToken, hasAnyRole(["admin", "owner", "instructor"])], getStudents);
-router.get("/export", [validateToken, hasAnyRole(["admin", "owner"])], exportStudents);
-router.get("/:id", [validateToken, hasAnyRole(["admin", "owner", "instructor"])], getStudentById);
+// Read endpoints (Admin, Coordinator, Finance Manager & Instructors can inspect students)
+router.get("/", [validateToken, hasAnyRole(["admin", "owner", "coordinator", "finance_manager", "instructor"])], getStudents);
+router.get("/export", [validateToken, hasAnyRole(["admin", "owner", "coordinator", "finance_manager"])], exportStudents);
+router.get("/:id", [validateToken, hasAnyRole(["admin", "owner", "coordinator", "finance_manager", "instructor"])], getStudentById);
 
-// Write CRUD endpoints (Admin & Owner only)
-router.post("/", [validateToken, hasAnyRole(["admin", "owner"])], createStudent);
-router.put("/:id", [validateToken, hasAnyRole(["admin", "owner"])], updateStudent);
-router.delete("/:id", [validateToken, hasAnyRole(["admin", "owner"])], deleteStudent);
+// Write CRUD endpoints (Admin & Academic Coordinator)
+router.post("/", [validateToken, hasAnyRole(["admin", "owner", "coordinator"])], createStudent);
+router.put("/:id", [validateToken, hasAnyRole(["admin", "owner", "coordinator"])], updateStudent);
+router.delete("/:id", [validateToken, hasAnyRole(["admin", "owner", "coordinator"])], deleteStudent);
 
 export default router;

@@ -1,10 +1,11 @@
 import mongoose, { Schema, Document } from "mongoose";
 
 export interface IAssignmentSubmission {
-  studentId: mongoose.Types.ObjectId;
+  _id?: mongoose.Types.ObjectId;
+  studentId?: mongoose.Types.ObjectId;
   studentName: string;
   reportLink?: string;
-  reportFileUrl?: string; // base64 or file URL
+  reportFileUrl?: string;
   notes?: string;
   submittedAt: Date;
   status: "submitted" | "reviewed";
@@ -15,12 +16,18 @@ export interface IAssignmentSubmission {
 export interface IAssignment extends Document {
   title: string;
   course: string;
+  courseTitle: string;
+  courseId?: string;
   programId?: mongoose.Types.ObjectId;
+  description: string;
+  maxPoints: number;
   advisorName: string;
   dueDate: string;
   dueDateTime: Date;
   meta: string;
-  status: "assigned" | "missing" | "done";
+  status: "assigned" | "missing" | "done" | "pending" | "submitted" | "graded" | "late";
+  grade?: string;
+  feedback?: string;
   isCloseDeadline?: boolean;
   deadlineWarning?: string;
   submissions: IAssignmentSubmission[];
@@ -31,17 +38,23 @@ export interface IAssignment extends Document {
 const assignmentSchema = new Schema<IAssignment>(
   {
     title: { type: String, required: true },
-    course: { type: String, required: true },
+    course: { type: String, default: "General Course" },
+    courseTitle: { type: String, default: "General Course" },
+    courseId: { type: String, default: "" },
     programId: { type: Schema.Types.ObjectId, ref: "Program" },
-    advisorName: { type: String, default: "Lin Chen" },
+    description: { type: String, default: "" },
+    maxPoints: { type: Number, default: 100 },
+    advisorName: { type: String, default: "Academic Instructor" },
     dueDate: { type: String, required: true },
     dueDateTime: { type: Date, default: Date.now },
-    meta: { type: String, default: "8 questions · ~15 mins" },
+    meta: { type: String, default: "Coursework assignment" },
     status: {
       type: String,
-      enum: ["assigned", "missing", "done"],
+      enum: ["assigned", "missing", "done", "pending", "submitted", "graded", "late"],
       default: "assigned",
     },
+    grade: { type: String, default: "" },
+    feedback: { type: String, default: "" },
     isCloseDeadline: { type: Boolean, default: false },
     deadlineWarning: { type: String, default: "" },
     submissions: [
@@ -61,5 +74,6 @@ const assignmentSchema = new Schema<IAssignment>(
   { timestamps: true }
 );
 
-const Assignment = mongoose.models.Assignment || mongoose.model<IAssignment>("Assignment", assignmentSchema);
+const Assignment =
+  mongoose.models.Assignment || mongoose.model<IAssignment>("Assignment", assignmentSchema);
 export default Assignment;

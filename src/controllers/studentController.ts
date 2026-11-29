@@ -50,30 +50,25 @@ export const getStudentById = async (req: Request, res: Response, next: NextFunc
 export const createStudent = async (req: Request, res: Response, next: NextFunction) => {
   try {
     const { name, email, phone, grade, password, avatar, enrolledCourses } = req.body;
+    const normalizedEmail = String(email || "").toLowerCase().trim();
 
-    if (!name || !email) {
+    if (!name || !normalizedEmail) {
       return next(new Error("Name and Email are required"));
     }
 
-    const existingUser = await User.findOne({ email });
+    const existingUser = await User.findOne({ email: normalizedEmail });
     if (existingUser) {
       return next(new Error("A user with this email already exists"));
     }
-
-    // Auto-generate student ID
-    const count = await User.countDocuments({ role: "student" });
-    const year = new Date().getFullYear();
-    const studentId = `STU-${year}-${String(count + 1).padStart(4, "0")}`;
 
     const defaultPassword = password || "student2026!";
     const hashedPassword = encode(defaultPassword);
 
     const newStudent = await new User({
-      name,
-      email,
-      phone: phone || "",
+      name: String(name).trim(),
+      email: normalizedEmail,
+      phone: phone ? String(phone).trim() : "",
       grade: grade || "Grade 8",
-      studentId,
       password: hashedPassword,
       role: "student",
       avatar: avatar || "",
@@ -81,9 +76,14 @@ export const createStudent = async (req: Request, res: Response, next: NextFunct
     }).save();
 
     const result = newStudent.toObject();
-    delete result.password;
+    delete (result as any).password;
 
-    return fMs(res, `Student account created for ${name} with ID: ${studentId}`, result, 201);
+    return fMs(
+      res,
+      `Student account created for ${newStudent.name} with ID: ${newStudent.studentId}`,
+      result,
+      201
+    );
   } catch (err) {
     next(err);
   }
