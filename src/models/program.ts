@@ -4,6 +4,8 @@ export interface IProgram extends Document {
   title: string;
   slug: string;
   subject: string;
+  subjectId?: mongoose.Types.ObjectId;
+  subjectIds?: mongoose.Types.ObjectId[];
   curriculum?: string;
   category: string;
   gradeLevel?: string;
@@ -18,6 +20,7 @@ export interface IProgram extends Document {
   tutorRole: string;
   tutorAvatar?: string;
   tutorId?: mongoose.Types.ObjectId;
+  instructorIds?: mongoose.Types.ObjectId[];
   lessonsCount: number;
   price: number;
   tuitionFee?: number;
@@ -33,6 +36,7 @@ export interface IProgram extends Document {
     desc?: string;
     description?: string;
     hours?: number;
+    topics?: string[];
   }>;
   progress?: number;
   status: "active" | "draft" | "archived";
@@ -46,6 +50,8 @@ const programSchema = new Schema<IProgram>(
     title: { type: String, required: true },
     slug: { type: String, required: true, unique: true },
     subject: { type: String, default: "General" },
+    subjectId: { type: Schema.Types.ObjectId, ref: "Subject", default: null },
+    subjectIds: [{ type: Schema.Types.ObjectId, ref: "Subject" }],
     curriculum: { type: String, default: "General" },
     category: { type: String, default: "Academic" },
     gradeLevel: { type: String, default: "All Levels" },
@@ -60,6 +66,7 @@ const programSchema = new Schema<IProgram>(
     tutorRole: { type: String, default: "Lead Academic Advisor" },
     tutorAvatar: { type: String, default: "" },
     tutorId: { type: Schema.Types.ObjectId, ref: "Tutor" },
+    instructorIds: [{ type: Schema.Types.ObjectId, ref: "Tutor" }],
     lessonsCount: { type: Number, default: 8 },
     price: { type: Number, default: 240 },
     tuitionFee: { type: Number, default: 240 },
@@ -76,6 +83,7 @@ const programSchema = new Schema<IProgram>(
         desc: { type: String },
         description: { type: String },
         hours: { type: Number },
+        topics: [{ type: String }],
       },
     ],
     progress: { type: Number, default: 0 },

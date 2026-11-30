@@ -44,9 +44,9 @@ app.get("/", (req: Request, res: Response) => {
   });
 });
 
-// Serve uploaded files statically
+// Serve uploaded files statically with browser caching
 const uploadsDirectory = path.resolve(__dirname, "../uploads");
-app.use("/uploads", express.static(uploadsDirectory));
+app.use("/uploads", express.static(uploadsDirectory, { maxAge: "7d", etag: true }));
 
 // API Routes
 app.use("/api/v1/auth", authRoutes);

@@ -76,6 +76,29 @@ const validateToken = async (req: any, res: Response, next: NextFunction) => {
   next();
 };
 
+const attachUserIfPresent = async (req: any, res: Response, next: NextFunction) => {
+  try {
+    const tokenHeader = req.headers["authorization"];
+    if (!tokenHeader) return next();
+    const authHeader = tokenHeader.split(" ")[1];
+    if (!authHeader) return next();
+
+    const decoded = verifyToken(authHeader);
+    if (!decoded || !decoded._id) return next();
+
+    let user = await getCache(decoded._id);
+    if (!user) {
+      user = await User.findById(decoded._id).select("-password -__v");
+    }
+    if (user) {
+      req.user = user;
+    }
+  } catch {
+    // Ignore invalid/expired optional auth header
+  }
+  next();
+};
+
 const validateRole = (role: string) => {
   return (req: any, res: Response, next: NextFunction) => {
     if (!req.user) {
@@ -178,6 +201,7 @@ module.exports = {
   validateBody,
   validateParams,
   validateToken,
+  attachUserIfPresent,
   validateRole,
   hasAnyRole,
   validatePermit,
@@ -188,6 +212,7 @@ export {
   validateBody,
   validateParams,
   validateToken,
+  attachUserIfPresent,
   validateRole,
   hasAnyRole,
   validatePermit,

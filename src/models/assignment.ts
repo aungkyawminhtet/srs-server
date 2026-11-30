@@ -4,10 +4,12 @@ export interface IAssignmentSubmission {
   _id?: mongoose.Types.ObjectId;
   studentId?: mongoose.Types.ObjectId;
   studentName: string;
+  studentEmail?: string;
   reportLink?: string;
   reportFileUrl?: string;
   notes?: string;
   submittedAt: Date;
+  gradedAt?: Date;
   status: "submitted" | "reviewed";
   score?: string;
   feedback?: string;
@@ -15,11 +17,13 @@ export interface IAssignmentSubmission {
 
 export interface IAssignment extends Document {
   title: string;
+  topic?: string;
   course: string;
   courseTitle: string;
   courseId?: string;
   programId?: mongoose.Types.ObjectId;
   description: string;
+  referenceUrl?: string;
   maxPoints: number;
   advisorName: string;
   dueDate: string;
@@ -38,11 +42,13 @@ export interface IAssignment extends Document {
 const assignmentSchema = new Schema<IAssignment>(
   {
     title: { type: String, required: true },
+    topic: { type: String, default: "Homework" },
     course: { type: String, default: "General Course" },
     courseTitle: { type: String, default: "General Course" },
     courseId: { type: String, default: "" },
     programId: { type: Schema.Types.ObjectId, ref: "Program" },
     description: { type: String, default: "" },
+    referenceUrl: { type: String, default: "" },
     maxPoints: { type: Number, default: 100 },
     advisorName: { type: String, default: "Academic Instructor" },
     dueDate: { type: String, required: true },
@@ -61,13 +67,15 @@ const assignmentSchema = new Schema<IAssignment>(
       {
         studentId: { type: Schema.Types.ObjectId, ref: "User" },
         studentName: { type: String },
+        studentEmail: { type: String, default: "" },
         reportLink: { type: String },
         reportFileUrl: { type: String },
         notes: { type: String },
         submittedAt: { type: Date, default: Date.now },
+        gradedAt: { type: Date },
         status: { type: String, enum: ["submitted", "reviewed"], default: "submitted" },
-        score: { type: String },
-        feedback: { type: String },
+        score: { type: String, default: "" },
+        feedback: { type: String, default: "" },
       },
     ],
   },

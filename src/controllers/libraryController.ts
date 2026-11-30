@@ -1,10 +1,12 @@
 import { Request, Response, NextFunction } from "express";
+import mongoose from "mongoose";
 const { fMs } = require("../utils/helper");
 import LibraryItem from "../models/libraryItem";
+import Enrollment from "../models/enrollment";
 
-export const getLibraryItems = async (req: Request, res: Response, next: NextFunction) => {
+export const getLibraryItems = async (req: any, res: Response, next: NextFunction) => {
   try {
-    const { type, course, search } = req.query;
+    const { type, course, search, all } = req.query;
     const query: any = {};
 
     if (type && type !== "all") {
@@ -14,66 +16,60 @@ export const getLibraryItems = async (req: Request, res: Response, next: NextFun
       query.course = course;
     }
     if (search) {
-      query.$or = [
-        { title: { $regex: search, $options: "i" } },
-        { description: { $regex: search, $options: "i" } },
+      query.$and = [
+        ...(query.$and || []),
+        {
+          $or: [
+            { title: { $regex: search, $options: "i" } },
+            { description: { $regex: search, $options: "i" } },
+          ],
+        },
       ];
     }
 
-    let items = await LibraryItem.find(query).sort({ createdAt: -1 });
+    // Scope library materials strictly to enrolled courses for student accounts
+    const userRole = String(req.user?.role || "").toLowerCase();
+    if (all !== "true" && userRole === "student") {
+      const orStudent: any[] = [];
+      if (req.user?._id && mongoose.Types.ObjectId.isValid(String(req.user._id))) {
+        orStudent.push({ studentId: req.user._id });
+      }
+      if (req.user?.email) {
+        orStudent.push({ studentEmail: String(req.user.email).toLowerCase().trim() });
+      }
 
-    if (items.length === 0 && !search && (!type || type === "all")) {
-      const defaultItems = [
+      const enrollments =
+        orStudent.length > 0
+          ? await Enrollment.find({
+              $or: orStudent,
+              status: { $ne: "rejected" },
+            }).select("programTitle")
+          : [];
+
+      if (enrollments.length === 0) {
+        return fMs(res, "Library materials retrieved successfully", []);
+      }
+
+      const enrolledTitles = enrollments
+        .map((e) => String(e.programTitle || "").trim())
+        .filter(Boolean);
+
+      if (enrolledTitles.length === 0) {
+        return fMs(res, "Library materials retrieved successfully", []);
+      }
+
+      query.$and = [
+        ...(query.$and || []),
         {
-          title: "Algebra I: Linear Equations Cheat Sheet & Formula Guide",
-          type: "pdf",
-          course: "Algebra I, minus the overwhelm",
-          subject: "Mathematics",
-          description: "Comprehensive step-by-step formula reference for two-step and multi-step equations.",
-          fileSize: "2.4 MB",
-          fileUrl: "/downloads/algebra-linear-equations-guide.pdf",
-          downloads: 142,
-          uploadedBy: "Lin Chen",
-        },
-        {
-          title: "Cell Structure & Organelles Microscopic Diagram Pack",
-          type: "image",
-          course: "Science, explored",
-          subject: "Biology",
-          description: "High-resolution labeled microscopy slides for plant and animal cells.",
-          fileSize: "8.1 MB",
-          fileUrl: "/downloads/cell-structure-diagrams.png",
-          downloads: 98,
-          uploadedBy: "Dr. Maya Patel",
-        },
-        {
-          title: "Solving Equations Balance Method Visual Walkthrough",
-          type: "video",
-          course: "Algebra I, minus the overwhelm",
-          subject: "Mathematics",
-          description: "12-minute interactive video walkthrough showing the scale balance method.",
-          fileSize: "45.0 MB",
-          fileUrl: "/downloads/balance-method-lesson.mp4",
-          downloads: 215,
-          uploadedBy: "Lin Chen",
-        },
-        {
-          title: "Scientific Method Hypothesis Template & Experiment Log",
-          type: "document",
-          course: "Science, explored",
-          subject: "Biology",
-          description: "Structured worksheet document for writing testable hypotheses and logging lab variables.",
-          fileSize: "1.1 MB",
-          fileUrl: "/downloads/scientific-method-template.docx",
-          downloads: 77,
-          uploadedBy: "Dr. Maya Patel",
+          $or: [
+            { course: { $in: enrolledTitles } },
+            { courseTitle: { $in: enrolledTitles } },
+          ],
         },
       ];
-
-      await LibraryItem.insertMany(defaultItems);
-      items = await LibraryItem.find().sort({ createdAt: -1 });
     }
 
+    const items = await LibraryItem.find(query).sort({ createdAt: -1 });
     return fMs(res, "Library materials retrieved successfully", items);
   } catch (err) {
     next(err);
@@ -97,7 +93,11 @@ export const toggleSaveLibraryItem = async (req: Request, res: Response, next: N
     }
     item.isSavedByUser = !item.isSavedByUser;
     await item.save();
-    return fMs(res, item.isSavedByUser ? "Saved to your library" : "Removed from your library", item);
+    return fMs(
+      res,
+      item.isSavedByUser ? "Saved to your library" : "Removed from your library",
+      item
+    );
   } catch (err) {
     next(err);
   }

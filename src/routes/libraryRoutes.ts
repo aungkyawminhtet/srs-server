@@ -5,8 +5,9 @@ import {
   createLibraryItem,
   toggleSaveLibraryItem,
 } from "../controllers/libraryController";
+import { attachUserIfPresent } from "../utils/validator";
 
-router.get("/", getLibraryItems);
+router.get("/", attachUserIfPresent, getLibraryItems);
 router.post("/", createLibraryItem);
 router.patch("/:id/save", toggleSaveLibraryItem);
 

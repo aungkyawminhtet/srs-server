@@ -6,6 +6,9 @@ export interface ITutor extends Document {
   phone?: string;
   subject: string;
   specialization: string[];
+  programIds?: mongoose.Types.ObjectId[];
+  subjectIds?: mongoose.Types.ObjectId[];
+  userId?: mongoose.Types.ObjectId;
   title: string;
   role: string;
   education?: string;
@@ -31,6 +34,9 @@ const tutorSchema = new Schema<ITutor>(
     phone: { type: String, default: "" },
     subject: { type: String, default: "Academic Mentoring" },
     specialization: [{ type: String }],
+    programIds: [{ type: Schema.Types.ObjectId, ref: "Program" }],
+    subjectIds: [{ type: Schema.Types.ObjectId, ref: "Subject" }],
+    userId: { type: Schema.Types.ObjectId, ref: "User", default: null },
     title: { type: String, default: "Academic Mentor & Advisor" },
     role: { type: String, default: "Academic Mentor & Advisor" },
     education: { type: String, default: "Certified Academic Instructor" },

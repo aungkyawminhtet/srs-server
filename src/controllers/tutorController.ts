@@ -1,19 +1,71 @@
 import { Request, Response, NextFunction } from "express";
 import mongoose from "mongoose";
-const { fMs } = require("../utils/helper");
+const { fMs, encode } = require("../utils/helper");
 import Tutor from "../models/tutor";
+import Program from "../models/program";
+import Subject from "../models/subject";
+import User from "../models/user";
 
-const normalizeTutorPayload = (body: Record<string, any>) => {
-  const specs: string[] = Array.isArray(body.specialization) && body.specialization.length > 0
-    ? body.specialization
-    : body.subject
-    ? String(body.subject)
-        .split(",")
-        .map((s) => s.trim())
-        .filter(Boolean)
-    : ["Academic Mentoring"];
+const toObjectIdStrings = (input: any): string[] => {
+  if (!input) return [];
+  const arr = Array.isArray(input) ? input : [input];
+  const ids = arr
+    .map((item) => {
+      if (!item) return "";
+      if (typeof item === "string") return item.trim();
+      if (typeof item === "object" && item._id) return String(item._id);
+      return String(item);
+    })
+    .filter((id) => mongoose.Types.ObjectId.isValid(id));
+  return Array.from(new Set(ids));
+};
 
-  const primarySubject = body.subject || specs[0] || "Academic Mentoring";
+const normalizeTutorPayload = async (body: Record<string, any>) => {
+  const subjectIds = toObjectIdStrings(body.subjectIds);
+  const programIds = toObjectIdStrings(body.programIds);
+
+  // Resolve subject names from connected Subject documents
+  let connectedSubjectNames: string[] = [];
+  if (subjectIds.length > 0) {
+    const linkedSubjects = await Subject.find({ _id: { $in: subjectIds } }).select("name");
+    connectedSubjectNames = linkedSubjects.map((s) => s.name).filter(Boolean);
+  }
+
+  // Also include subjects of connected programs if no explicit subjectIds were chosen
+  if (connectedSubjectNames.length === 0 && programIds.length > 0) {
+    const linkedPrograms = await Program.find({ _id: { $in: programIds } }).select(
+      "subject subjectId"
+    );
+    for (const p of linkedPrograms) {
+      if (p.subject && p.subject !== "General") {
+        connectedSubjectNames.push(p.subject);
+      }
+      if (p.subjectId && !subjectIds.includes(String(p.subjectId))) {
+        subjectIds.push(String(p.subjectId));
+      }
+    }
+  }
+
+  const manualSpecs: string[] =
+    Array.isArray(body.specialization) && body.specialization.length > 0
+      ? body.specialization.map((s: any) => String(s).trim()).filter(Boolean)
+      : body.subject
+      ? String(body.subject)
+          .split(",")
+          .map((s) => s.trim())
+          .filter(Boolean)
+      : [];
+
+  const mergedSpecs = Array.from(
+    new Set([
+      ...connectedSubjectNames,
+      ...(connectedSubjectNames.length > 0 ? [] : manualSpecs),
+      ...manualSpecs.filter((s) => s !== "Academic Mentoring"),
+    ])
+  );
+
+  const specs = mergedSpecs.length > 0 ? mergedSpecs : ["Academic Mentoring"];
+  const primarySubject = connectedSubjectNames[0] || body.subject || specs[0] || "Academic Mentoring";
   const roleTitle = body.title || body.role || "Academic Mentor & Advisor";
   const statusVal: "active" | "inactive" =
     body.status || (body.isActive === false ? "inactive" : "active");
@@ -25,14 +77,21 @@ const normalizeTutorPayload = (body: Record<string, any>) => {
           .toLowerCase()
           .replace(/[^a-z0-9]+/g, ".")}.${Date.now().toString().slice(-4)}@funandlearn.edu`;
 
+  const cleanBody = { ...body };
+  delete cleanBody.password;
+
   return {
-    ...body,
+    ...cleanBody,
     email: safeEmail,
     subject: primarySubject,
     specialization: specs,
+    subjectIds,
+    programIds,
     title: roleTitle,
     role: roleTitle,
-    bio: body.bio || "Dedicated academic mentor committed to student growth and conceptual clarity.",
+    bio:
+      body.bio ||
+      "Dedicated academic mentor committed to student growth and conceptual clarity.",
     languages:
       Array.isArray(body.languages) && body.languages.length > 0
         ? body.languages
@@ -42,13 +101,110 @@ const normalizeTutorPayload = (body: Record<string, any>) => {
   };
 };
 
+async function syncTutorConnectionsAndAccount(
+  tutorDoc: any,
+  rawBody: Record<string, any>,
+  previousProgramIds: string[] = []
+) {
+  const tutorId = tutorDoc._id;
+  const nextProgramIds = toObjectIdStrings(tutorDoc.programIds);
+
+  // 1. Sync connected Programs (Program.instructorIds + primary tutor fallback)
+  if (nextProgramIds.length > 0) {
+    await Program.updateMany(
+      { _id: { $in: nextProgramIds } },
+      { $addToSet: { instructorIds: tutorId } }
+    );
+
+    // Update lead tutor metadata on programs that still have placeholder faculty or match this tutor
+    const linkedProgs = await Program.find({ _id: { $in: nextProgramIds } });
+    for (const prog of linkedProgs) {
+      if (
+        !prog.tutorId ||
+        String(prog.tutorId) === String(tutorId) ||
+        prog.tutorName === "Academic Faculty"
+      ) {
+        prog.tutorId = tutorId;
+        prog.tutorName = tutorDoc.name;
+        prog.tutorRole = tutorDoc.title || tutorDoc.role || "Academic Mentor";
+        prog.tutorAvatar = tutorDoc.avatar || "";
+        await prog.save();
+      }
+    }
+  }
+
+  const removedProgramIds = previousProgramIds.filter(
+    (id) => !nextProgramIds.includes(id)
+  );
+  if (removedProgramIds.length > 0) {
+    await Program.updateMany(
+      { _id: { $in: removedProgramIds } },
+      { $pull: { instructorIds: tutorId } }
+    );
+  }
+
+  // 2. Provision / sync Instructor User login account
+  if (tutorDoc.email) {
+    let user = tutorDoc.userId ? await User.findById(tutorDoc.userId) : null;
+    if (!user) {
+      user = await User.findOne({ email: tutorDoc.email });
+    }
+
+    const rawPassword = rawBody.password ? String(rawBody.password).trim() : "";
+
+    if (!user) {
+      const encodedPassword = encode(rawPassword.length >= 6 ? rawPassword : "teach2026!");
+      user = await new User({
+        name: tutorDoc.name,
+        email: tutorDoc.email,
+        phone: tutorDoc.phone || "",
+        avatar: tutorDoc.avatar || "",
+        role: "instructor",
+        status: tutorDoc.status === "inactive" ? "suspended" : "active",
+        assignedCourses: nextProgramIds,
+        password: encodedPassword,
+      }).save();
+    } else {
+      user.name = tutorDoc.name;
+      user.email = tutorDoc.email;
+      if (tutorDoc.phone !== undefined) user.phone = tutorDoc.phone || "";
+      if (tutorDoc.avatar !== undefined) user.avatar = tutorDoc.avatar || "";
+      if (user.role !== "admin") {
+        user.role = "instructor";
+      }
+      user.status = tutorDoc.status === "inactive" ? "suspended" : "active";
+      user.assignedCourses = nextProgramIds.map(
+        (id) => new mongoose.Types.ObjectId(id)
+      );
+      if (rawPassword.length >= 6) {
+        user.password = encode(rawPassword);
+      }
+      await user.save();
+    }
+
+    if (String(tutorDoc.userId || "") !== String(user._id)) {
+      tutorDoc.userId = user._id;
+      await tutorDoc.save();
+    }
+  }
+}
+
 export const getTutors = async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const { search, specialization, status, all } = req.query;
-    const filter: any = all === "true" ? {} : { isActive: { $ne: false }, status: { $ne: "inactive" } };
+    const { search, specialization, programId, subjectId, status, all } = req.query;
+    const filter: any =
+      all === "true" ? {} : { isActive: { $ne: false }, status: { $ne: "inactive" } };
 
     if (status && status !== "all") {
       filter.status = status;
+    }
+
+    if (programId && mongoose.Types.ObjectId.isValid(String(programId))) {
+      filter.programIds = new mongoose.Types.ObjectId(String(programId));
+    }
+
+    if (subjectId && mongoose.Types.ObjectId.isValid(String(subjectId))) {
+      filter.subjectIds = new mongoose.Types.ObjectId(String(subjectId));
     }
 
     if (specialization && specialization !== "all") {
@@ -111,15 +267,22 @@ export const getTutorById = async (req: Request, res: Response, next: NextFuncti
 
 export const createTutor = async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const payload = normalizeTutorPayload(req.body);
-    // Upsert by email if email already exists so hiring an instructor with same email updates cleanly
+    const payload = await normalizeTutorPayload(req.body);
     const existing = await Tutor.findOne({ email: payload.email });
     if (existing) {
-      const updated = await Tutor.findByIdAndUpdate(existing._id, payload, { new: true });
-      return fMs(res, "Tutor profile synced successfully", updated, 200);
+      const prevProgIds = toObjectIdStrings(existing.programIds);
+      const updated = await Tutor.findByIdAndUpdate(existing._id, payload, {
+        new: true,
+      });
+      if (updated) {
+        await syncTutorConnectionsAndAccount(updated, req.body, prevProgIds);
+      }
+      return fMs(res, "Instructor profile synced successfully", updated, 200);
     }
+
     const newTutor = await new Tutor(payload).save();
-    return fMs(res, "Tutor created successfully", newTutor, 201);
+    await syncTutorConnectionsAndAccount(newTutor, req.body, []);
+    return fMs(res, "Instructor created successfully", newTutor, 201);
   } catch (err) {
     next(err);
   }
@@ -134,13 +297,17 @@ export const updateTutor = async (req: Request, res: Response, next: NextFunctio
       return next(notFoundErr);
     }
 
-    const payload = normalizeTutorPayload({
+    const prevProgIds = toObjectIdStrings(existing.programIds);
+    const payload = await normalizeTutorPayload({
       ...existing.toObject(),
       ...req.body,
     });
 
     const updated = await Tutor.findByIdAndUpdate(req.params.id, payload, { new: true });
-    return fMs(res, "Tutor updated successfully", updated);
+    if (updated) {
+      await syncTutorConnectionsAndAccount(updated, req.body, prevProgIds);
+    }
+    return fMs(res, "Instructor updated successfully", updated);
   } catch (err) {
     next(err);
   }
@@ -154,7 +321,19 @@ export const deleteTutor = async (req: Request, res: Response, next: NextFunctio
       notFoundErr.status = 404;
       return next(notFoundErr);
     }
-    return fMs(res, "Tutor deleted successfully", deleted);
+
+    await Program.updateMany(
+      { instructorIds: deleted._id },
+      { $pull: { instructorIds: deleted._id } }
+    );
+
+    if (deleted.userId) {
+      await User.findOneAndDelete({ _id: deleted.userId, role: { $in: ["instructor", "tutor"] } });
+    } else if (deleted.email) {
+      await User.findOneAndDelete({ email: deleted.email, role: { $in: ["instructor", "tutor"] } });
+    }
+
+    return fMs(res, "Instructor deleted successfully", deleted);
   } catch (err) {
     next(err);
   }

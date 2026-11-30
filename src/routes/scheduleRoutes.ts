@@ -6,8 +6,9 @@ import {
   updateSchedule,
   deleteSchedule,
 } from "../controllers/scheduleController";
+import { attachUserIfPresent } from "../utils/validator";
 
-router.get("/", getSchedules);
+router.get("/", attachUserIfPresent, getSchedules);
 router.post("/", createSchedule);
 router.put("/:id", updateSchedule);
 router.delete("/:id", deleteSchedule);

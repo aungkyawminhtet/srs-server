@@ -8,6 +8,8 @@ export interface ISubject extends Document {
   icon?: string;
   color?: string;
   gradeLevel?: string;
+  programId?: mongoose.Types.ObjectId;
+  programIds?: mongoose.Types.ObjectId[];
   status: "active" | "archived";
   programsCount?: number;
   createdAt: Date;
@@ -23,6 +25,8 @@ const subjectSchema = new Schema<ISubject>(
     icon: { type: String, default: "BookOpen" },
     color: { type: String, default: "#0A5C4C" },
     gradeLevel: { type: String, default: "Grades K-12" },
+    programId: { type: Schema.Types.ObjectId, ref: "Program", default: null },
+    programIds: [{ type: Schema.Types.ObjectId, ref: "Program" }],
     status: { type: String, enum: ["active", "archived"], default: "active" },
     programsCount: { type: Number, default: 0 },
   },
