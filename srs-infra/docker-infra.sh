@@ -54,13 +54,21 @@ check_docker_daemon() {
         if [[ "$OSTYPE" == "darwin"* ]]; then
             log_info "Attempting to start Docker Desktop on macOS..."
             open -a Docker || true
-            log_info "Waiting for Docker daemon to become ready (up to 30s)..."
+        elif [[ "$OSTYPE" == "msys"* || "$OSTYPE" == "cygwin"* || "$OSTYPE" == "mingw"* ]]; then
+            log_info "Attempting to start Docker Desktop on Windows..."
+            if [ -f "/c/Program Files/Docker/Docker/Docker Desktop.exe" ]; then
+                powershell.exe -NoProfile -Command "Start-Process -FilePath 'C:\Program Files\Docker\Docker\Docker Desktop.exe'" >/dev/null 2>&1 || true
+            fi
+        fi
+
+        if [[ "$OSTYPE" == "darwin"* || "$OSTYPE" == "msys"* || "$OSTYPE" == "cygwin"* || "$OSTYPE" == "mingw"* ]]; then
+            log_info "Waiting for Docker daemon to become ready (up to 60s)..."
             for i in {1..30}; do
                 if docker info >/dev/null 2>&1; then
                     log_success "Docker daemon is ready!"
                     return 0
                 fi
-                sleep 1
+                sleep 2
             done
         fi
         log_error "Docker daemon is still not running. Please start Docker and run this script again."
@@ -73,7 +81,7 @@ prepare_env() {
     if [ ! -f .env ]; then
         if [ -f .env.example ]; then
             log_info "Creating .env from .env.example..."
-            cp .env.example .env
+            tr -d '\r' < .env.example > .env
         else
             log_info "Creating default .env file..."
             cat <<EOF > .env
@@ -83,6 +91,8 @@ MONGO_INITDB_ROOT_PASSWORD=password123
 MONGO_DB_NAME=srs_db
 EOF
         fi
+    else
+        tr -d '\r' < .env > .env.tmp && mv .env.tmp .env
     fi
 }
 

@@ -1,0 +1,4 @@
+# Enforce LF line endings on shell scripts so they execute cleanly on both Windows (Git Bash/WSL) and macOS
+*.sh text eol=lf
+# Enforce CRLF line endings on Windows batch scripts
+*.bat text eol=crlf
