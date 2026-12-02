@@ -4,10 +4,11 @@ const { fMs } = require("../utils/helper");
 import Enrollment from "../models/enrollment";
 import Program from "../models/program";
 import User from "../models/user";
+import { logActivity } from "../utils/activityLogger";
 
 export const getEnrollments = async (req: any, res: Response, next: NextFunction) => {
   try {
-    const { studentId, status } = req.query;
+    const { studentId, status, summary } = req.query;
     const query: any = {};
 
     if (studentId && mongoose.Types.ObjectId.isValid(String(studentId))) {
@@ -17,7 +18,13 @@ export const getEnrollments = async (req: any, res: Response, next: NextFunction
       query.status = status;
     }
 
-    const enrollments = await Enrollment.find(query).sort({ createdAt: -1 });
+    const projection =
+      summary === "true" ? "-receiptImage -paymentSlipUrl -todos -__v" : "-__v";
+
+    const enrollments = await Enrollment.find(query)
+      .select(projection)
+      .sort({ createdAt: -1 })
+      .lean();
     return fMs(res, "Enrollments retrieved successfully", enrollments);
   } catch (err) {
     next(err);
@@ -136,6 +143,17 @@ export const createEnrollment = async (req: any, res: Response, next: NextFuncti
       $addToSet: { enrolledCourses: programDoc._id },
     });
 
+    await logActivity({
+      req,
+      event: "Enrollment payment submitted",
+      record: `${resolvedName} · ${programDoc.title}`,
+      category: "Payment",
+      result: "Pending",
+      actorName: resolvedName,
+      actorRole: req.user?.role || "student",
+      details: `Submitted $${resolvedAmount} via ${paymentMethod || "KBZPay"} for ${programDoc.title}.`,
+    });
+
     return fMs(res, "Enrollment submitted successfully. Awaiting admin review.", saved, 201);
   } catch (err) {
     next(err);
@@ -159,6 +177,25 @@ export const updateEnrollmentStatus = async (req: Request, res: Response, next: 
       return next(new Error("Enrollment not found"));
     }
 
+    await logActivity({
+      req,
+      event:
+        status === "approved"
+          ? "Payment approved"
+          : status === "rejected"
+          ? "Payment rejected"
+          : "Payment status reset to pending",
+      record: `${updated.studentName || "Student"} · ${updated.programTitle}`,
+      category: "Payment",
+      result:
+        status === "approved"
+          ? "Approved"
+          : status === "rejected"
+          ? "Rejected"
+          : "Pending",
+      details: `Payment of $${updated.amount || 0} (${updated.paymentMethod}) marked ${status}.`,
+    });
+
     return fMs(res, `Enrollment has been ${status}`, updated);
   } catch (err) {
     next(err);
@@ -171,6 +208,16 @@ export const deleteEnrollment = async (req: Request, res: Response, next: NextFu
     if (!deleted) {
       return next(new Error("Enrollment not found"));
     }
+
+    await logActivity({
+      req,
+      event: "Payment record deleted",
+      record: `${deleted.studentName || "Student"} · ${deleted.programTitle}`,
+      category: "Payment",
+      result: "Deleted",
+      details: `Deleted payment record ($${deleted.amount || 0}).`,
+    });
+
     return fMs(res, "Enrollment deleted", { id: req.params.id });
   } catch (err) {
     next(err);

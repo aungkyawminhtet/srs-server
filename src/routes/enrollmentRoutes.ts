@@ -10,9 +10,19 @@ import {
 } from "../controllers/enrollmentController";
 const { validateToken, hasAnyRole } = require("../utils/validator");
 
-router.get("/", getEnrollments);
+const ENROLLMENT_READERS = [
+  "admin",
+  "owner",
+  "finance_manager",
+  "coordinator",
+  "content_manager",
+  "instructor",
+  "tutor",
+];
+
+router.get("/", [validateToken, hasAnyRole(ENROLLMENT_READERS)], getEnrollments);
 router.get("/my", validateToken, getMyEnrollments);
-router.get("/:id", getEnrollmentById);
+router.get("/:id", [validateToken, hasAnyRole(ENROLLMENT_READERS)], getEnrollmentById);
 router.post("/", validateToken, createEnrollment);
 router.patch("/:id/status", [validateToken, hasAnyRole(["admin", "owner", "finance_manager"])], updateEnrollmentStatus);
 router.delete("/:id", [validateToken, hasAnyRole(["admin", "owner", "finance_manager"])], deleteEnrollment);

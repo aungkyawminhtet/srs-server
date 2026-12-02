@@ -6,11 +6,23 @@ import {
   updateSchedule,
   deleteSchedule,
 } from "../controllers/scheduleController";
-import { attachUserIfPresent } from "../utils/validator";
+import {
+  attachUserIfPresent,
+  validateToken,
+  hasAnyRole,
+} from "../utils/validator";
+
+const SCHEDULE_WRITERS = [
+  "admin",
+  "owner",
+  "coordinator",
+  "instructor",
+  "tutor",
+];
 
 router.get("/", attachUserIfPresent, getSchedules);
-router.post("/", createSchedule);
-router.put("/:id", updateSchedule);
-router.delete("/:id", deleteSchedule);
+router.post("/", [validateToken, hasAnyRole(SCHEDULE_WRITERS)], createSchedule);
+router.put("/:id", [validateToken, hasAnyRole(SCHEDULE_WRITERS)], updateSchedule);
+router.delete("/:id", [validateToken, hasAnyRole(SCHEDULE_WRITERS)], deleteSchedule);
 
 export default router;

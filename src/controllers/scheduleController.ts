@@ -1,4 +1,5 @@
 import { Request, Response, NextFunction } from "express";
+import { logActivity } from "../utils/activityLogger";
 import mongoose from "mongoose";
 const { fMs } = require("../utils/helper");
 import Schedule from "../models/schedule";
@@ -144,7 +145,7 @@ export const getSchedules = async (req: any, res: Response, next: NextFunction) 
       query.$and = [...(query.$and || []), { $or: matchConditions }];
     }
 
-    const schedules = await Schedule.find(query).sort({ dayIndex: 1, startHour: 1 });
+    const schedules = await Schedule.find(query).sort({ dayIndex: 1, startHour: 1 }).lean();
     return fMs(res, "Weekly schedule timetable retrieved", schedules);
   } catch (err) {
     next(err);
@@ -155,6 +156,16 @@ export const createSchedule = async (req: Request, res: Response, next: NextFunc
   try {
     const payload = await normalizeSchedulePayload(req.body);
     const newSchedule = await new Schedule(payload).save();
+
+    await logActivity({
+      req,
+      event: "Schedule created",
+      record: `${newSchedule.courseTitle} · ${newSchedule.dayLabel || newSchedule.dayOfWeek || ""}`,
+      category: "Schedule",
+      result: "Created",
+      details: `Scheduled ${newSchedule.courseTitle} (${newSchedule.startTime}–${newSchedule.endTime}) with ${newSchedule.tutorName}.`,
+    });
+
     return fMs(res, "Schedule block created", newSchedule, 201);
   } catch (err) {
     next(err);
@@ -174,6 +185,18 @@ export const updateSchedule = async (req: Request, res: Response, next: NextFunc
       ...req.body,
     });
     const updated = await Schedule.findByIdAndUpdate(req.params.id, payload, { new: true });
+
+    if (updated) {
+      await logActivity({
+        req,
+        event: "Schedule updated",
+        record: `${updated.courseTitle} · ${updated.dayLabel || updated.dayOfWeek || ""}`,
+        category: "Schedule",
+        result: "Updated",
+        details: `Updated schedule ${updated.courseTitle} (${updated.startTime}–${updated.endTime}, status: ${updated.status}).`,
+      });
+    }
+
     return fMs(res, "Schedule block updated", updated);
   } catch (err) {
     next(err);
@@ -188,6 +211,15 @@ export const deleteSchedule = async (req: Request, res: Response, next: NextFunc
       notFoundErr.status = 404;
       return next(notFoundErr);
     }
+    await logActivity({
+      req,
+      event: "Schedule deleted",
+      record: `${deleted.courseTitle} · ${deleted.dayLabel || deleted.dayOfWeek || ""}`,
+      category: "Schedule",
+      result: "Deleted",
+      details: `Removed schedule block for ${deleted.courseTitle}.`,
+    });
+
     return fMs(res, "Schedule block deleted", deleted);
   } catch (err) {
     next(err);

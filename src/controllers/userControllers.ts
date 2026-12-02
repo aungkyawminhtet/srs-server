@@ -1,6 +1,7 @@
 import { Request, Response, NextFunction } from "express";
 const { fMs, encode, deleteCache } = require("../utils/helper");
 import User from "../models/user";
+import { logActivity } from "../utils/activityLogger";
 const RoleDB = require("../models/role");
 const PermitDB = require("../models/permit");
 const { register, login } = require("./authController");
@@ -325,6 +326,15 @@ const createStaffAccount = async (req: Request, res: Response, next: NextFunctio
     const result = created.toObject();
     delete (result as any).password;
 
+    await logActivity({
+      req,
+      event: "Staff account created",
+      record: `${created.name} · ${assignedRole}`,
+      category: "Role",
+      result: "Created",
+      details: `Created ${assignedRole} account for ${created.email}.`,
+    });
+
     return fMs(res, `Staff account created for ${created.name}`, result, 201);
   } catch (err) {
     next(err);
@@ -378,6 +388,7 @@ const updateStaffAccount = async (req: any, res: Response, next: NextFunction) =
     if (avatar !== undefined) {
       target.avatar = String(avatar);
     }
+    const previousRole = target.role;
     target.role = nextRole as any;
     target.status = nextStatus as any;
 
@@ -387,6 +398,18 @@ const updateStaffAccount = async (req: any, res: Response, next: NextFunction) =
 
     await target.save();
     await deleteCache(target._id.toString());
+
+    await logActivity({
+      req,
+      event: previousRole !== nextRole ? "Staff role changed" : "Staff account updated",
+      record: `${target.name} · ${nextRole}`,
+      category: "Role",
+      result: "Updated",
+      details:
+        previousRole !== nextRole
+          ? `Role changed from ${previousRole} to ${nextRole} (status: ${nextStatus}).`
+          : `Updated staff account settings (status: ${nextStatus}).`,
+    });
 
     const updated = target.toObject();
     delete (updated as any).password;
@@ -421,6 +444,15 @@ const deleteStaffAccount = async (req: any, res: Response, next: NextFunction) =
 
     await UserDB.findByIdAndDelete(target._id);
     await deleteCache(target._id.toString());
+
+    await logActivity({
+      req,
+      event: "Staff account deleted",
+      record: `${target.name} · ${target.role}`,
+      category: "Role",
+      result: "Deleted",
+      details: `Removed staff account ${target.email}.`,
+    });
 
     return fMs(res, `Staff account ${target.name} removed`, { _id: target._id });
   } catch (err) {

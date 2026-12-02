@@ -91,7 +91,7 @@ const verifyToken = (tokenStr: string): any => {
 const generateTokens = (payload: any) => {
   const secretKey = process.env.SECRET_KEY || "default_secret_key";
   const refreshKey = process.env.REFRESH_SECRET_KEY || "default_refresh_secret_key";
-  const accessToken = jwt.sign(payload, secretKey, { expiresIn: "1h" });
+  const accessToken = jwt.sign(payload, secretKey, { expiresIn: "24h" });
   const refreshToken = jwt.sign({ _id: payload._id }, refreshKey, { expiresIn: "7d" });
   return { accessToken, refreshToken };
 };

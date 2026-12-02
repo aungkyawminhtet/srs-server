@@ -197,6 +197,7 @@ export function getStorageProvider(): IStorageProvider {
  * Multer memory storage configuration for file parsing
  */
 const fileFilter = (req: Request, file: Express.Multer.File, cb: multer.FileFilterCallback) => {
+  const mime = (file.mimetype || "").toLowerCase();
   const allowedMimes = [
     "image/jpeg",
     "image/jpg",
@@ -204,19 +205,37 @@ const fileFilter = (req: Request, file: Express.Multer.File, cb: multer.FileFilt
     "image/webp",
     "image/svg+xml",
     "image/gif",
+    "application/pdf",
+    "video/mp4",
+    "video/webm",
+    "video/quicktime",
+    "video/x-msvideo",
+    "video/mpeg",
+    "video/ogg",
+    "application/msword",
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    "application/vnd.ms-powerpoint",
+    "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    "application/zip",
+    "application/x-zip-compressed",
+    "text/plain",
   ];
 
-  if (allowedMimes.includes(file.mimetype.toLowerCase())) {
+  if (
+    allowedMimes.includes(mime) ||
+    mime.startsWith("image/") ||
+    mime.startsWith("video/")
+  ) {
     cb(null, true);
   } else {
-    cb(new Error("Only image files (.jpg, .jpeg, .png, .webp, .svg, .gif) are allowed"));
+    cb(new Error("Allowed file types: images, PDF, videos, Word/PowerPoint, and ZIP files"));
   }
 };
 
 export const uploadMiddleware = multer({
   storage: multer.memoryStorage(),
   limits: {
-    fileSize: 10 * 1024 * 1024, // 10MB limit
+    fileSize: 100 * 1024 * 1024, // 100MB limit for video/PDF/image attachments
   },
   fileFilter,
 });

@@ -76,10 +76,55 @@ export const getLibraryItems = async (req: any, res: Response, next: NextFunctio
   }
 };
 
+export const getLibraryItemById = async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const item = await LibraryItem.findById(req.params.id);
+    if (!item) {
+      const err: any = new Error("Material not found");
+      err.status = 404;
+      return next(err);
+    }
+    return fMs(res, "Library material retrieved successfully", item);
+  } catch (err) {
+    next(err);
+  }
+};
+
 export const createLibraryItem = async (req: Request, res: Response, next: NextFunction) => {
   try {
     const newItem = await new LibraryItem(req.body).save();
     return fMs(res, "Library material uploaded successfully", newItem, 201);
+  } catch (err) {
+    next(err);
+  }
+};
+
+export const updateLibraryItem = async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const updated = await LibraryItem.findByIdAndUpdate(req.params.id, req.body, {
+      new: true,
+      runValidators: true,
+    });
+    if (!updated) {
+      const err: any = new Error("Material not found");
+      err.status = 404;
+      return next(err);
+    }
+    return fMs(res, "Library material updated successfully", updated);
+  } catch (err) {
+    next(err);
+  }
+};
+
+export const deleteLibraryItem = async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const deleted = await LibraryItem.findByIdAndDelete(req.params.id);
+    if (!deleted) {
+      const err: any = new Error("Material not found");
+      err.status = 404;
+      return next(err);
+    }
+    return fMs(res, "Library material deleted successfully", { id: req.params.id });
   } catch (err) {
     next(err);
   }

@@ -1,4 +1,5 @@
 import { Request, Response, NextFunction } from "express";
+import { logActivity } from "../utils/activityLogger";
 import mongoose from "mongoose";
 const { fMs } = require("../utils/helper");
 import Program from "../models/program";
@@ -79,6 +80,14 @@ const normalizeProgramInput = (body: Record<string, any>, isUpdate = false) => {
 
   const normalized: Record<string, any> = {
     ...body,
+    subjectId:
+      body.subjectId && mongoose.Types.ObjectId.isValid(String(body.subjectId))
+        ? body.subjectId
+        : null,
+    tutorId:
+      body.tutorId && mongoose.Types.ObjectId.isValid(String(body.tutorId))
+        ? body.tutorId
+        : undefined,
     title: String(body.title || "").trim(),
     subject: subjectVal,
     curriculum: body.curriculum || subjectVal,
@@ -325,7 +334,7 @@ export const getPrograms = async (req: Request, res: Response, next: NextFunctio
       ];
     }
 
-    const programs = await Program.find(query).sort({ createdAt: -1 });
+    const programs = await Program.find(query).sort({ createdAt: -1 }).lean();
     return fMs(res, "Programs retrieved successfully", programs);
   } catch (err) {
     next(err);
@@ -376,6 +385,15 @@ export const createProgram = async (req: Request, res: Response, next: NextFunct
     const newProgram = await new Program({ ...normalized, slug: baseSlug }).save();
     await syncProgramRelations(newProgram, req.body);
 
+    await logActivity({
+      req,
+      event: "Program created",
+      record: newProgram.title,
+      category: "Program",
+      result: "Created",
+      details: `Created program "${newProgram.title}" (${newProgram.gradeLevel || "General"}).`,
+    });
+
     return fMs(res, "Program created successfully", newProgram, 201);
   } catch (err) {
     next(err);
@@ -418,6 +436,14 @@ export const updateProgram = async (req: Request, res: Response, next: NextFunct
 
     if (updated) {
       await syncProgramRelations(updated, req.body, prevSubjectIds, prevInstructorIds);
+      await logActivity({
+        req,
+        event: "Program updated",
+        record: updated.title,
+        category: "Program",
+        result: "Updated",
+        details: `Updated program "${updated.title}" (status: ${updated.status || "active"}).`,
+      });
     }
 
     return fMs(res, "Program updated successfully", updated);
@@ -447,6 +473,15 @@ export const deleteProgram = async (req: Request, res: Response, next: NextFunct
       { assignedCourses: deleted._id },
       { $pull: { assignedCourses: deleted._id } }
     );
+
+    await logActivity({
+      req,
+      event: "Program deleted",
+      record: deleted.title,
+      category: "Program",
+      result: "Deleted",
+      details: `Deleted program "${deleted.title}".`,
+    });
 
     return fMs(res, "Program deleted successfully", deleted);
   } catch (err) {

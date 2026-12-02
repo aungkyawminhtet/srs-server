@@ -22,6 +22,8 @@ const normalizeAssignmentPayload = (body: Record<string, any>) => {
     ...(programId ? { programId } : {}),
     description: body.description ?? body.meta ?? "",
     referenceUrl: body.referenceUrl ?? "",
+    attachmentUrl: body.attachmentUrl ?? "",
+    attachmentName: body.attachmentName ?? "",
     meta: body.meta || body.description || "Coursework assignment",
     maxPoints: body.maxPoints !== undefined ? Number(body.maxPoints) : 100,
     status: body.status || "assigned",

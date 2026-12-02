@@ -1,4 +1,5 @@
 import { Request, Response, NextFunction } from "express";
+import { logActivity } from "../utils/activityLogger";
 import mongoose from "mongoose";
 const { fMs, encode } = require("../utils/helper");
 import Tutor from "../models/tutor";
@@ -24,26 +25,11 @@ const normalizeTutorPayload = async (body: Record<string, any>) => {
   const subjectIds = toObjectIdStrings(body.subjectIds);
   const programIds = toObjectIdStrings(body.programIds);
 
-  // Resolve subject names from connected Subject documents
+  // Resolve subject names strictly from explicitly connected Subject documents
   let connectedSubjectNames: string[] = [];
   if (subjectIds.length > 0) {
     const linkedSubjects = await Subject.find({ _id: { $in: subjectIds } }).select("name");
     connectedSubjectNames = linkedSubjects.map((s) => s.name).filter(Boolean);
-  }
-
-  // Also include subjects of connected programs if no explicit subjectIds were chosen
-  if (connectedSubjectNames.length === 0 && programIds.length > 0) {
-    const linkedPrograms = await Program.find({ _id: { $in: programIds } }).select(
-      "subject subjectId"
-    );
-    for (const p of linkedPrograms) {
-      if (p.subject && p.subject !== "General") {
-        connectedSubjectNames.push(p.subject);
-      }
-      if (p.subjectId && !subjectIds.includes(String(p.subjectId))) {
-        subjectIds.push(String(p.subjectId));
-      }
-    }
   }
 
   const manualSpecs: string[] =
@@ -234,7 +220,7 @@ export const getTutors = async (req: Request, res: Response, next: NextFunction)
       ];
     }
 
-    const tutors = await Tutor.find(filter).sort({ createdAt: -1 });
+    const tutors = await Tutor.find(filter).sort({ createdAt: -1 }).lean();
     return fMs(res, "Tutors retrieved successfully", tutors);
   } catch (err) {
     next(err);
@@ -282,6 +268,16 @@ export const createTutor = async (req: Request, res: Response, next: NextFunctio
 
     const newTutor = await new Tutor(payload).save();
     await syncTutorConnectionsAndAccount(newTutor, req.body, []);
+
+    await logActivity({
+      req,
+      event: "Tutor created",
+      record: newTutor.name,
+      category: "Tutor",
+      result: "Created",
+      details: `Added tutor ${newTutor.name} (${newTutor.email || "no email"}).`,
+    });
+
     return fMs(res, "Instructor created successfully", newTutor, 201);
   } catch (err) {
     next(err);
@@ -306,6 +302,14 @@ export const updateTutor = async (req: Request, res: Response, next: NextFunctio
     const updated = await Tutor.findByIdAndUpdate(req.params.id, payload, { new: true });
     if (updated) {
       await syncTutorConnectionsAndAccount(updated, req.body, prevProgIds);
+      await logActivity({
+        req,
+        event: "Tutor updated",
+        record: updated.name,
+        category: "Tutor",
+        result: "Updated",
+        details: `Updated tutor profile for ${updated.name} (status: ${updated.status || "active"}).`,
+      });
     }
     return fMs(res, "Instructor updated successfully", updated);
   } catch (err) {
@@ -332,6 +336,15 @@ export const deleteTutor = async (req: Request, res: Response, next: NextFunctio
     } else if (deleted.email) {
       await User.findOneAndDelete({ email: deleted.email, role: { $in: ["instructor", "tutor"] } });
     }
+
+    await logActivity({
+      req,
+      event: "Tutor deleted",
+      record: deleted.name,
+      category: "Tutor",
+      result: "Deleted",
+      details: `Removed tutor ${deleted.name}.`,
+    });
 
     return fMs(res, "Instructor deleted successfully", deleted);
   } catch (err) {

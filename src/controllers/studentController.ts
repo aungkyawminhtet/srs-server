@@ -1,6 +1,7 @@
 import { Request, Response, NextFunction } from "express";
 const { fMs, encode, deleteCache } = require("../utils/helper");
 import User, { generateNextStudentId } from "../models/user";
+import { logActivity } from "../utils/activityLogger";
 
 const NON_TUTOR_ROLES = [
   "student",
@@ -105,6 +106,15 @@ export const createStudent = async (req: Request, res: Response, next: NextFunct
     const result = newStudent.toObject();
     delete (result as any).password;
 
+    await logActivity({
+      req,
+      event: "User account created",
+      record: `${newStudent.name} (${newStudent.studentId || newStudent.email})`,
+      category: "User",
+      result: "Created",
+      details: `Created student account for ${newStudent.email}.`,
+    });
+
     return fMs(
       res,
       `Account created for ${newStudent.name} (${newStudent.studentId})`,
@@ -187,6 +197,8 @@ export const updateStudent = async (req: any, res: Response, next: NextFunction)
     if (Array.isArray(enrolledCourses)) target.enrolledCourses = enrolledCourses as any;
     if (password && String(password).length >= 6) target.password = encode(String(password));
 
+    const previousRole = target.role;
+    const previousStatus = target.status || "active";
     target.role = nextRole as any;
     target.status = nextStatus as any;
 
@@ -196,6 +208,18 @@ export const updateStudent = async (req: any, res: Response, next: NextFunction)
 
     await target.save();
     await deleteCache(target._id.toString());
+
+    const roleChanged = previousRole !== nextRole;
+    await logActivity({
+      req,
+      event: roleChanged ? "Account role changed" : "User account updated",
+      record: `${target.name} · ${nextRole}`,
+      category: roleChanged ? "Role" : "User",
+      result: "Updated",
+      details: roleChanged
+        ? `Role changed from ${previousRole} to ${nextRole} (status: ${nextStatus}).`
+        : `Updated profile/status (${previousStatus} → ${nextStatus}) for ${target.email}.`,
+    });
 
     const updated = await User.findById(target._id)
       .select("-password -__v")
@@ -241,6 +265,15 @@ export const deleteStudent = async (req: any, res: Response, next: NextFunction)
 
     await User.findByIdAndDelete(target._id);
     await deleteCache(target._id.toString());
+
+    await logActivity({
+      req,
+      event: "User account deleted",
+      record: `${target.name} · ${target.role}`,
+      category: "User",
+      result: "Deleted",
+      details: `Removed account ${target.email}.`,
+    });
 
     return fMs(res, `Account ${target.name} deleted successfully`, {
       _id: target._id,

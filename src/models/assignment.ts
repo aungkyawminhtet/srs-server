@@ -24,6 +24,8 @@ export interface IAssignment extends Document {
   programId?: mongoose.Types.ObjectId;
   description: string;
   referenceUrl?: string;
+  attachmentUrl?: string;
+  attachmentName?: string;
   maxPoints: number;
   advisorName: string;
   dueDate: string;
@@ -49,6 +51,8 @@ const assignmentSchema = new Schema<IAssignment>(
     programId: { type: Schema.Types.ObjectId, ref: "Program" },
     description: { type: String, default: "" },
     referenceUrl: { type: String, default: "" },
+    attachmentUrl: { type: String, default: "" },
+    attachmentName: { type: String, default: "" },
     maxPoints: { type: Number, default: 100 },
     advisorName: { type: String, default: "Academic Instructor" },
     dueDate: { type: String, required: true },

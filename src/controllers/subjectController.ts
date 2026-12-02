@@ -1,4 +1,5 @@
 import { Request, Response, NextFunction } from "express";
+import { logActivity } from "../utils/activityLogger";
 import mongoose from "mongoose";
 const { fMs } = require("../utils/helper");
 import Subject from "../models/subject";
@@ -101,17 +102,33 @@ export const getSubjects = async (req: Request, res: Response, next: NextFunctio
       query.$or = [{ programIds: pid }, { programId: pid }];
     }
 
-    const subjects = await Subject.find(query).sort({ name: 1 });
+    const [subjects, allPrograms] = await Promise.all([
+      Subject.find(query).sort({ name: 1 }).lean(),
+      Program.find({}, { _id: 1, subjectId: 1, subjectIds: 1, subject: 1 }).lean(),
+    ]);
 
-    // Enrich accurate live program counts
-    const enriched = await Promise.all(
-      subjects.map(async (subj) => {
-        const count = await computeProgramsCountForSubject(subj);
-        const obj = subj.toObject();
-        obj.programsCount = count;
-        return obj;
-      })
-    );
+    const enriched = subjects.map((subj: any) => {
+      const subjIdStr = String(subj._id);
+      const subjNameLower = String(subj.name || "").toLowerCase();
+      const linkedProgIds = new Set(
+        (subj.programIds || []).map((id: any) => String(id))
+      );
+
+      let count = 0;
+      for (const prog of allPrograms as any[]) {
+        const matchesId =
+          String(prog.subjectId || "") === subjIdStr ||
+          (Array.isArray(prog.subjectIds) &&
+            prog.subjectIds.some((id: any) => String(id) === subjIdStr)) ||
+          linkedProgIds.has(String(prog._id));
+        const matchesName =
+          subjNameLower &&
+          String(prog.subject || "").toLowerCase() === subjNameLower;
+        if (matchesId || matchesName) count += 1;
+      }
+
+      return { ...subj, programsCount: count };
+    });
 
     return fMs(res, "Subjects retrieved successfully", enriched);
   } catch (err) {
@@ -160,6 +177,15 @@ export const createSubject = async (req: Request, res: Response, next: NextFunct
     const newSubject = await new Subject(payload).save();
     await syncSubjectProgramLinks(newSubject, req.body);
 
+    await logActivity({
+      req,
+      event: "Subject created",
+      record: `${newSubject.name}${newSubject.code ? ` (${newSubject.code})` : ""}`,
+      category: "Subject",
+      result: "Created",
+      details: `Created subject "${newSubject.name}".`,
+    });
+
     return fMs(res, "Subject created successfully", newSubject, 201);
   } catch (err) {
     next(err);
@@ -195,6 +221,16 @@ export const updateSubject = async (req: Request, res: Response, next: NextFunct
     }
 
     await syncSubjectProgramLinks(updated, req.body, prevProgIds);
+
+    await logActivity({
+      req,
+      event: "Subject updated",
+      record: `${updated.name}${updated.code ? ` (${updated.code})` : ""}`,
+      category: "Subject",
+      result: "Updated",
+      details: `Updated subject "${updated.name}".`,
+    });
+
     return fMs(res, "Subject updated successfully", updated);
   } catch (err) {
     next(err);
@@ -220,6 +256,15 @@ export const deleteSubject = async (req: Request, res: Response, next: NextFunct
       { subjectIds: deleted._id },
       { $pull: { subjectIds: deleted._id } }
     );
+
+    await logActivity({
+      req,
+      event: "Subject deleted",
+      record: `${deleted.name}${deleted.code ? ` (${deleted.code})` : ""}`,
+      category: "Subject",
+      result: "Deleted",
+      details: `Deleted subject "${deleted.name}".`,
+    });
 
     return fMs(res, "Subject deleted successfully", deleted);
   } catch (err) {

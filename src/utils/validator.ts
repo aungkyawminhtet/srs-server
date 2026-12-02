@@ -2,11 +2,17 @@ import { Request, Response, NextFunction } from "express";
 import User from "../models/user";
 const { verifyToken, getCache } = require("./helper");
 
+function createHttpError(message: string, status: number): Error {
+  const err: any = new Error(message);
+  err.status = status;
+  return err;
+}
+
 const validateBody = (schema: any) => {
   return (req: Request, res: Response, next: NextFunction) => {
     const result = schema.validate(req.body);
     if (result.error) {
-      return next(new Error(result.error.details[0].message));
+      return next(createHttpError(result.error.details[0].message, 400));
     }
     next();
   };
@@ -20,7 +26,7 @@ const validateParams = (schema: any, name: string) => {
 
     const result = schema.validate(obj);
     if (result.error) {
-      return next(new Error(result.error.details[0].message));
+      return next(createHttpError(result.error.details[0].message, 400));
     }
     next();
   };
@@ -30,12 +36,12 @@ const validateToken = async (req: any, res: Response, next: NextFunction) => {
   const tokenHeader = req.headers["authorization"];
 
   if (!tokenHeader) {
-    return next(new Error("Token not provided"));
+    return next(createHttpError("Token not provided", 401));
   }
 
   const authHeader = tokenHeader.split(" ")[1];
   if (!authHeader) {
-    return next(new Error("Token not provided"));
+    return next(createHttpError("Token not provided", 401));
   }
 
   // Support local dev session fallback tokens seamlessly
@@ -60,7 +66,7 @@ const validateToken = async (req: any, res: Response, next: NextFunction) => {
 
   const decoded = verifyToken(authHeader);
   if (!decoded) {
-    return next(new Error("Invalid or expired token"));
+    return next(createHttpError("Invalid or expired token", 401));
   }
 
   let user = await getCache(decoded._id);
@@ -69,7 +75,11 @@ const validateToken = async (req: any, res: Response, next: NextFunction) => {
   }
 
   if (!user) {
-    return next(new Error("User not found"));
+    return next(createHttpError("User not found", 401));
+  }
+
+  if (user.status === "suspended") {
+    return next(createHttpError("Account is suspended", 403));
   }
 
   req.user = user;
@@ -102,12 +112,11 @@ const attachUserIfPresent = async (req: any, res: Response, next: NextFunction) 
 const validateRole = (role: string) => {
   return (req: any, res: Response, next: NextFunction) => {
     if (!req.user) {
-      return next(new Error("Unauthorized access: User not authenticated"));
+      return next(createHttpError("Unauthorized access: User not authenticated", 401));
     }
 
     const targetRole = role.toLowerCase();
     const userRole = (req.user.role || "").toLowerCase();
-    const userName = (req.user.name || "").toLowerCase();
     const userRoleNames = (req.user.roles || []).map((r: any) =>
       (r.name || r).toString().toLowerCase()
     );
@@ -119,13 +128,12 @@ const validateRole = (role: string) => {
     const hasMatchingRole =
       isAdminOrOwnerMatch ||
       userRole === targetRole ||
-      userName === targetRole ||
       userRoleNames.includes(targetRole);
 
     if (hasMatchingRole) {
       next();
     } else {
-      return next(new Error(`Unauthorized access: Requires '${role}' role`));
+      return next(createHttpError(`Unauthorized access: Requires '${role}' role`, 403));
     }
   };
 };
@@ -133,12 +141,11 @@ const validateRole = (role: string) => {
 const hasAnyRole = (roles: string[]) => {
   return (req: any, res: Response, next: NextFunction) => {
     if (!req.user) {
-      return next(new Error("Unauthorized access: User not authenticated"));
+      return next(createHttpError("Unauthorized access: User not authenticated", 401));
     }
 
     const lowerRoles = roles.map((r) => r.toLowerCase());
     const userRole = (req.user.role || "").toLowerCase();
-    const userName = (req.user.name || "").toLowerCase();
     const userRoleNames = (req.user.roles || []).map((r: any) =>
       (r.name || r).toString().toLowerCase()
     );
@@ -150,11 +157,15 @@ const hasAnyRole = (roles: string[]) => {
     const hasRole =
       isAdminMatch ||
       lowerRoles.includes(userRole) ||
-      lowerRoles.includes(userName) ||
       userRoleNames.some((r: string) => lowerRoles.includes(r));
 
     if (!hasRole) {
-      return next(new Error(`Unauthorized access: Requires one of [${roles.join(", ")}] roles`));
+      return next(
+        createHttpError(
+          `Unauthorized access: Requires one of [${roles.join(", ")}] roles`,
+          403
+        )
+      );
     }
     next();
   };
@@ -163,7 +174,7 @@ const hasAnyRole = (roles: string[]) => {
 const validatePermit = (permit: string) => {
   return (req: any, res: Response, next: NextFunction) => {
     if (!req.user) {
-      return next(new Error("Unauthorized access: User not authenticated"));
+      return next(createHttpError("Unauthorized access: User not authenticated", 401));
     }
 
     const userPermits = (req.user.permits || []).map((p: any) =>
@@ -173,7 +184,7 @@ const validatePermit = (permit: string) => {
     if (userPermits.includes(permit.toLowerCase())) {
       next();
     } else {
-      return next(new Error("Unauthorized access Permit!"));
+      return next(createHttpError("Unauthorized access Permit!", 403));
     }
   };
 };
@@ -181,7 +192,7 @@ const validatePermit = (permit: string) => {
 const hasAnyPermit = (permits: string[]) => {
   return (req: any, res: Response, next: NextFunction) => {
     if (!req.user) {
-      return next(new Error("Unauthorized access: User not authenticated"));
+      return next(createHttpError("Unauthorized access: User not authenticated", 401));
     }
 
     const lowerPermits = permits.map((p) => p.toLowerCase());
@@ -191,7 +202,7 @@ const hasAnyPermit = (permits: string[]) => {
 
     const hasPermit = userPermitNames.some((p: string) => lowerPermits.includes(p));
     if (!hasPermit) {
-      return next(new Error("Unauthorized access from any Permit!"));
+      return next(createHttpError("Unauthorized access from any Permit!", 403));
     }
     next();
   };
@@ -218,4 +229,3 @@ export {
   validatePermit,
   hasAnyPermit,
 };
-
