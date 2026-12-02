@@ -6,6 +6,11 @@ export interface IEnrollment extends Document {
   studentEmail: string;
   programId: mongoose.Types.ObjectId;
   programTitle: string;
+  className?: string;
+  level?: string;
+  section?: string;
+  fbMessengerName?: string;
+  codingExperience?: string;
   advisorName: string;
   advisorAvatar?: string;
   amount: number;
@@ -18,6 +23,8 @@ export interface IEnrollment extends Document {
   progress: number;
   completedLessons: number;
   totalLessons: number;
+  certificateCode?: string;
+  certificateIssuedAt?: Date;
   todos: Array<{
     id: string;
     title: string;
@@ -35,6 +42,11 @@ const enrollmentSchema = new Schema<IEnrollment>(
     studentEmail: { type: String, required: true },
     programId: { type: Schema.Types.ObjectId, ref: "Program", required: true },
     programTitle: { type: String, required: true },
+    className: { type: String, default: "" },
+    level: { type: String, default: "" },
+    section: { type: String, default: "" },
+    fbMessengerName: { type: String, default: "" },
+    codingExperience: { type: String, default: "" },
     advisorName: { type: String, default: "Lin Chen" },
     advisorAvatar: { type: String, default: "" },
     amount: { type: Number, required: true },
@@ -51,6 +63,8 @@ const enrollmentSchema = new Schema<IEnrollment>(
     progress: { type: Number, default: 0 },
     completedLessons: { type: Number, default: 0 },
     totalLessons: { type: Number, default: 8 },
+    certificateCode: { type: String, default: "" },
+    certificateIssuedAt: { type: Date, default: null },
     todos: [
       {
         id: { type: String },

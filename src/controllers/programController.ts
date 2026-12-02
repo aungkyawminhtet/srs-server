@@ -6,6 +6,7 @@ import Program from "../models/program";
 import Subject from "../models/subject";
 import Tutor from "../models/tutor";
 import User from "../models/user";
+import Enrollment from "../models/enrollment";
 
 const parseNumericPrice = (val: any, fallback = 240): number => {
   if (typeof val === "number" && !Number.isNaN(val)) return val;
@@ -33,6 +34,7 @@ const toObjectIdStrings = (input: any): string[] => {
 
 const normalizeSyllabus = (syllabus: any) => {
   if (!Array.isArray(syllabus)) return undefined;
+  const validStatuses = new Set(["pending", "in_progress", "completed"]);
   return syllabus
     .filter((m) => m && (m.title || m.description || m.desc))
     .map((m, idx) => {
@@ -40,6 +42,11 @@ const normalizeSyllabus = (syllabus: any) => {
       const rawTopics = Array.isArray(m.topics)
         ? m.topics.map((t: any) => String(t).trim()).filter(Boolean)
         : [];
+      const rawStatus = String(m.status || "pending").toLowerCase();
+      const status = (validStatuses.has(rawStatus) ? rawStatus : "pending") as
+        | "pending"
+        | "in_progress"
+        | "completed";
       return {
         moduleNumber: Number(m.moduleNumber) || idx + 1,
         title: String(m.title || `Module ${idx + 1}`).trim(),
@@ -47,9 +54,57 @@ const normalizeSyllabus = (syllabus: any) => {
         description: descVal,
         hours: m.hours !== undefined && m.hours !== "" ? Number(m.hours) : undefined,
         topics: rawTopics,
+        status,
       };
     });
 };
+
+const computeSyllabusProgress = (syllabus?: Array<{ status?: string }>) => {
+  const list = Array.isArray(syllabus) ? syllabus : [];
+  const totalModules = list.length;
+  const completedModules = list.filter((m) => m?.status === "completed").length;
+  const progress =
+    totalModules > 0 ? Math.round((completedModules / totalModules) * 100) : 0;
+  return { progress, completedModules, totalModules };
+};
+
+async function syncEnrollmentProgressAndCertificates(programDoc: any) {
+  if (!programDoc?._id) return;
+  const { progress, completedModules, totalModules } = computeSyllabusProgress(
+    programDoc.syllabus
+  );
+
+  await Enrollment.updateMany(
+    { programId: programDoc._id, status: { $ne: "rejected" } },
+    {
+      $set: {
+        progress,
+        completedLessons: completedModules,
+        totalLessons: totalModules > 0 ? totalModules : programDoc.lessonsCount || 0,
+      },
+    }
+  );
+
+  if (progress === 100 && totalModules > 0) {
+    const eligible = await Enrollment.find({
+      programId: programDoc._id,
+      status: "approved",
+      $or: [
+        { certificateCode: { $exists: false } },
+        { certificateCode: "" },
+        { certificateCode: null },
+      ],
+    });
+
+    const year = new Date().getFullYear();
+    for (const enr of eligible) {
+      const suffix = String(enr._id).slice(-6).toUpperCase();
+      enr.certificateCode = `CERT-${year}-${suffix}`;
+      enr.certificateIssuedAt = new Date();
+      await enr.save();
+    }
+  }
+}
 
 const normalizeProgramInput = (body: Record<string, any>, isUpdate = false) => {
   const subjectVal = body.subject || body.curriculum || "General";
@@ -125,6 +180,7 @@ const normalizeProgramInput = (body: Record<string, any>, isUpdate = false) => {
   const parsedSyllabus = normalizeSyllabus(body.syllabus);
   if (parsedSyllabus !== undefined) {
     normalized.syllabus = parsedSyllabus;
+    normalized.progress = computeSyllabusProgress(parsedSyllabus).progress;
   }
 
   return normalized;
@@ -436,6 +492,7 @@ export const updateProgram = async (req: Request, res: Response, next: NextFunct
 
     if (updated) {
       await syncProgramRelations(updated, req.body, prevSubjectIds, prevInstructorIds);
+      await syncEnrollmentProgressAndCertificates(updated);
       await logActivity({
         req,
         event: "Program updated",

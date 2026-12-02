@@ -3,11 +3,25 @@ const router = express.Router();
 import {
   getTutors,
   getTutorById,
+  getMyTutorProfile,
+  updateMyTutorProfile,
   createTutor,
   updateTutor,
   deleteTutor,
 } from "../controllers/tutorController";
 const { validateToken, hasAnyRole } = require("../utils/validator");
+
+// Instructor self-profile endpoints (must be before /:id)
+router.get(
+  "/me",
+  [validateToken, hasAnyRole(["instructor", "tutor", "admin", "owner", "coordinator"])],
+  getMyTutorProfile
+);
+router.put(
+  "/me",
+  [validateToken, hasAnyRole(["instructor", "tutor", "admin", "owner", "coordinator"])],
+  updateMyTutorProfile
+);
 
 // Public endpoints
 router.get("/", getTutors);

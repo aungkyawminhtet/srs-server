@@ -21,6 +21,7 @@ export interface ITutor extends Document {
   hourlyRate?: number;
   activeStudents: number;
   availability: string[];
+  sessionIncludes: string[];
   status: "active" | "inactive";
   isActive: boolean;
   createdAt: Date;
@@ -49,6 +50,7 @@ const tutorSchema = new Schema<ITutor>(
     hourlyRate: { type: Number, default: 45 },
     activeStudents: { type: Number, default: 0 },
     availability: [{ type: String }],
+    sessionIncludes: [{ type: String }],
     status: { type: String, enum: ["active", "inactive"], default: "active" },
     isActive: { type: Boolean, default: true },
   },

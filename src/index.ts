@@ -23,6 +23,7 @@ import uploadRoutes from "./routes/uploadRoutes";
 import consultationRoutes from "./routes/consultationRoutes";
 import activityRoutes from "./routes/activityRoutes";
 import platformRoutes from "./routes/platformRoutes";
+import chatRoutes from "./routes/chatRoutes";
 
 const app = express();
 
@@ -66,6 +67,7 @@ app.use("/api/v1/students", studentRoutes);
 app.use("/api/v1/consultations", consultationRoutes);
 app.use("/api/v1/activities", activityRoutes);
 app.use("/api/v1/platform", platformRoutes);
+app.use("/api/v1/chat", chatRoutes);
 
 // Central Error Handler
 app.use((err: any, req: Request, res: Response, next: NextFunction) => {

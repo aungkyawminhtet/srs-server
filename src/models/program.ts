@@ -37,6 +37,7 @@ export interface IProgram extends Document {
     description?: string;
     hours?: number;
     topics?: string[];
+    status?: "pending" | "in_progress" | "completed";
   }>;
   progress?: number;
   status: "active" | "draft" | "archived";
@@ -84,6 +85,11 @@ const programSchema = new Schema<IProgram>(
         description: { type: String },
         hours: { type: Number },
         topics: [{ type: String }],
+        status: {
+          type: String,
+          enum: ["pending", "in_progress", "completed"],
+          default: "pending",
+        },
       },
     ],
     progress: { type: Number, default: 0 },

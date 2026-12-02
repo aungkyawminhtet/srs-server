@@ -120,15 +120,18 @@ export function initSocket(httpServer: HttpServer): SocketIOServer {
           .toString(36)
           .substring(2, 6)}`;
 
+        const cleanSenderEmail = (data.senderEmail || "").toLowerCase().trim();
+
         try {
           const saved = await new ChatMessage({
             roomId: data.threadId,
             senderName: data.senderName,
             senderRole: data.senderRole,
-            senderEmail: (data.senderEmail || "").toLowerCase().trim(),
+            senderEmail: cleanSenderEmail,
             text: data.text.trim(),
             time: timeStr,
             attachmentName: data.attachmentName || "",
+            readBy: cleanSenderEmail ? [cleanSenderEmail] : [],
           }).save();
           persistedId = String(saved._id);
         } catch (err) {
@@ -140,7 +143,7 @@ export function initSocket(httpServer: HttpServer): SocketIOServer {
           threadId: data.threadId,
           senderName: data.senderName,
           senderRole: data.senderRole,
-          senderEmail: (data.senderEmail || "").toLowerCase().trim(),
+          senderEmail: cleanSenderEmail,
           text: data.text.trim(),
           time: timeStr,
           attachmentName: data.attachmentName,
@@ -150,10 +153,15 @@ export function initSocket(httpServer: HttpServer): SocketIOServer {
         io?.to(data.threadId).emit("new_message", newMsg);
 
         io?.emit("thread_preview_update", {
+          id: persistedId,
           threadId: data.threadId,
           lastMessage: newMsg.text,
           lastMessageTime: timeStr,
           senderName: newMsg.senderName,
+          senderEmail: cleanSenderEmail,
+          senderRole: newMsg.senderRole,
+          attachmentName: newMsg.attachmentName || "",
+          createdAt: newMsg.createdAt,
         });
       }
     );

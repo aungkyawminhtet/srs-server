@@ -82,6 +82,12 @@ const normalizeTutorPayload = async (body: Record<string, any>) => {
       Array.isArray(body.languages) && body.languages.length > 0
         ? body.languages
         : ["English"],
+    availability: Array.isArray(body.availability)
+      ? body.availability.map((s: any) => String(s).trim()).filter(Boolean)
+      : [],
+    sessionIncludes: Array.isArray(body.sessionIncludes)
+      ? body.sessionIncludes.map((s: any) => String(s).trim()).filter(Boolean)
+      : [],
     status: statusVal,
     isActive: statusVal === "active",
   };
@@ -222,6 +228,102 @@ export const getTutors = async (req: Request, res: Response, next: NextFunction)
 
     const tutors = await Tutor.find(filter).sort({ createdAt: -1 }).lean();
     return fMs(res, "Tutors retrieved successfully", tutors);
+  } catch (err) {
+    next(err);
+  }
+};
+
+export const getMyTutorProfile = async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const reqUser = (req as any).user;
+    if (!reqUser) {
+      const err: any = new Error("Unauthorized");
+      err.status = 401;
+      return next(err);
+    }
+
+    let tutor = null;
+    if (reqUser._id && mongoose.Types.ObjectId.isValid(String(reqUser._id))) {
+      tutor = await Tutor.findOne({ userId: reqUser._id });
+    }
+    if (!tutor && reqUser.email) {
+      tutor = await Tutor.findOne({ email: String(reqUser.email).toLowerCase() });
+    }
+
+    if (!tutor) {
+      return fMs(res, "No linked tutor profile found", null);
+    }
+    return fMs(res, "Tutor profile retrieved successfully", tutor);
+  } catch (err) {
+    next(err);
+  }
+};
+
+export const updateMyTutorProfile = async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const reqUser = (req as any).user;
+    if (!reqUser) {
+      const err: any = new Error("Unauthorized");
+      err.status = 401;
+      return next(err);
+    }
+
+    let tutor = null;
+    if (reqUser._id && mongoose.Types.ObjectId.isValid(String(reqUser._id))) {
+      tutor = await Tutor.findOne({ userId: reqUser._id });
+    }
+    if (!tutor && reqUser.email) {
+      tutor = await Tutor.findOne({ email: String(reqUser.email).toLowerCase() });
+    }
+
+    if (!tutor) {
+      const err: any = new Error("Tutor profile not found for this instructor account");
+      err.status = 404;
+      return next(err);
+    }
+
+    const allowedFields: Record<string, any> = {};
+    if (Array.isArray(req.body.availability)) {
+      allowedFields.availability = req.body.availability
+        .map((s: any) => String(s).trim())
+        .filter(Boolean);
+    }
+    if (Array.isArray(req.body.sessionIncludes)) {
+      allowedFields.sessionIncludes = req.body.sessionIncludes
+        .map((s: any) => String(s).trim())
+        .filter(Boolean);
+    }
+    if (typeof req.body.bio === "string") allowedFields.bio = req.body.bio.trim();
+    if (typeof req.body.title === "string" && req.body.title.trim()) {
+      allowedFields.title = req.body.title.trim();
+      allowedFields.role = req.body.title.trim();
+    }
+    if (typeof req.body.education === "string") allowedFields.education = req.body.education.trim();
+    if (typeof req.body.gradeRange === "string") allowedFields.gradeRange = req.body.gradeRange.trim();
+    if (Array.isArray(req.body.languages) && req.body.languages.length > 0) {
+      allowedFields.languages = req.body.languages
+        .map((s: any) => String(s).trim())
+        .filter(Boolean);
+    }
+
+    const updated = await Tutor.findByIdAndUpdate(
+      tutor._id,
+      { $set: allowedFields },
+      { new: true }
+    );
+
+    if (updated) {
+      await logActivity({
+        req,
+        event: "Tutor profile updated",
+        record: updated.name,
+        category: "Tutor",
+        result: "Updated",
+        details: `${updated.name} updated public availability and session highlights.`,
+      });
+    }
+
+    return fMs(res, "Tutor public profile updated successfully", updated);
   } catch (err) {
     next(err);
   }

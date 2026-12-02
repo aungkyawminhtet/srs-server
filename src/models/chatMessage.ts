@@ -8,6 +8,7 @@ export interface IChatMessage extends Document {
   text: string;
   time: string;
   attachmentName?: string;
+  readBy?: string[];
   createdAt: Date;
 }
 
@@ -24,6 +25,7 @@ const ChatMessageSchema: Schema = new Schema(
     text: { type: String, required: true, trim: true },
     time: { type: String, default: "" },
     attachmentName: { type: String, default: "" },
+    readBy: [{ type: String, lowercase: true, trim: true }],
   },
   { timestamps: true }
 );

@@ -233,6 +233,35 @@ export const getSiteContact = async (
     let contact = await SiteContact.findOne({ key: "primary" }).select("-__v");
     if (!contact) {
       contact = await new SiteContact({ key: "primary" }).save();
+    } else {
+      let dirty = false;
+      if (contact.email === "support@funandlearn.com") {
+        contact.email = "support@technoversemyanmar.com";
+        dirty = true;
+      }
+      if (contact.phone === "+95 9 123 456 789" || !contact.phone) {
+        contact.phone = "09953324555";
+        dirty = true;
+      }
+      if (!contact.facebookUrl) {
+        contact.facebookUrl = "https://www.facebook.com/Technoverse.myanmar?mibextid=ZbWKwL";
+        dirty = true;
+      }
+      if (!contact.telegramUrl) {
+        contact.telegramUrl = "https://t.me/+hwJ3Vwwk9mJhYjhl";
+        dirty = true;
+      }
+      if (!contact.youtubeUrl) {
+        contact.youtubeUrl = "https://www.youtube.com/@technoversemyanmar7623";
+        dirty = true;
+      }
+      if (!contact.tiktokUrl) {
+        contact.tiktokUrl = "https://www.tiktok.com/@technoverse.myanm?_t=ZS-8y4QhpJtnIG&_r=1";
+        dirty = true;
+      }
+      if (dirty) {
+        await contact.save();
+      }
     }
     return fMs(res, "Contact info retrieved successfully", contact);
   } catch (err) {
@@ -255,6 +284,7 @@ export const updateSiteContact = async (
       "facebookUrl",
       "telegramUrl",
       "youtubeUrl",
+      "tiktokUrl",
       "note",
     ];
     for (const f of fields) {
